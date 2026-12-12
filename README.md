@@ -47,8 +47,12 @@ tar xzf gost.tar.gz && rm gost.tar.gz && cd ../..
 # 2. 配置
 cp config.example.json config.json     # 按需修改；GOST 凭据可用环境变量覆盖
 
-# 3. 启动专用 GOST（只开管理 API）
-.tools/gost/gost -C deploy/gost.json
+# 3. 启动专用 GOST（只开管理 API）。凭据必须和 config.json 里的一致；
+#    deploy/gost.json 是给服务器用的模板，这里直接生成一份本地用的
+cat > .tools/gost.json <<'EOF'
+{"api":{"addr":"127.0.0.1:18080","auth":{"username":"relay","password":"change-me"}},"log":{"level":"info"}}
+EOF
+.tools/gost/gost -C .tools/gost.json
 
 # 4. 建库、建首位管理员、启动
 go build -o relay ./cmd/relay
