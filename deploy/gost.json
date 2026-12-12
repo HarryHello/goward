@@ -1,0 +1,12 @@
+{
+  "api": {
+    "addr": "127.0.0.1:18080",
+    "auth": {
+      "username": "REPLACE_WITH_A_RANDOM_USERNAME",
+      "password": "REPLACE_WITH_A_LONG_RANDOM_PASSWORD"
+    }
+  },
+  "log": {
+    "level": "info"
+  }
+}

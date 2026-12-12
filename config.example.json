@@ -1,0 +1,24 @@
+{
+  "production": false,
+  "http_addr": "127.0.0.1:8080",
+  "public_host": "relay.example.com",
+  "cookie_secure": false,
+  "trusted_proxies": ["127.0.0.1"],
+  "session_ttl": "12h",
+
+  "db_path": "./relay.db",
+  "port_min": 30000,
+  "port_max": 30019,
+  "allow_private_targets": true,
+  "self_ips": [],
+
+  "gost_base_url": "http://127.0.0.1:18080",
+  "gost_username": "relay",
+  "gost_password": "change-me",
+  "gost_timeout": "10s",
+
+  "listen_host": "",
+  "udp_keepalive": true,
+  "udp_idle_ttl": "60s",
+  "reconcile_interval": "15s"
+}

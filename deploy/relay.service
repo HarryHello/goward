@@ -1,0 +1,33 @@
+[Unit]
+Description=Friend relay management service (Go)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=relay
+Group=relay
+WorkingDirectory=/var/lib/relay
+
+# Credentials come from the environment, never from the config file.
+EnvironmentFile=/etc/relay/relay.env
+ExecStart=/usr/local/bin/relay serve -config /etc/relay/config.json
+
+Restart=on-failure
+RestartSec=5s
+
+# Hardening. This unit only serves the management page on loopback; it never
+# forwards game traffic, so restricting it does not affect players.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/relay
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

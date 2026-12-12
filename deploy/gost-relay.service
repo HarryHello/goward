@@ -1,0 +1,32 @@
+[Unit]
+Description=Dedicated GOST instance for the friend relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=relay
+Group=relay
+WorkingDirectory=/var/lib/relay
+ExecStart=/usr/local/bin/gost -C /etc/relay/gost.json
+
+Restart=always
+RestartSec=3s
+
+# The management API is bound to loopback inside gost.json. Do NOT add systemd
+# network restrictions here: they would also block the public TCP/UDP ports
+# this instance is supposed to forward. Binding the API to loopback is what
+# keeps it private.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/relay
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target
