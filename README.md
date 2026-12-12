@@ -1,8 +1,8 @@
 # goward
 
-自托管的 TCP/UDP 端口转发控制面板。管理员批准可转发的目标，用户在授权范围内自助建立、暂停和恢复转发规则；真实转发由一个专用 GOST v3 实例完成。
+自托管的 TCP/UDP 端口转发控制面板。用户填写目标地址和协议后即可自助创建转发通道。管理员设置每个账号的通道总数、同时启用数、实时带宽和全局入口端口范围。转发由专用 GOST v3 实例完成。
 
-- 管理服务：Go + SQLite，负责账号、会话、授权、配额、规则与审计
+- 管理服务：Go + SQLite，负责账号、会话、配额、规则与审计
 - 转发进程：GOST v3，由本服务通过其管理 API 驱动
 - 管理页只做登录、配置和状态展示，不承载被转发的流量
 
@@ -53,14 +53,34 @@ cat > .tools/gost.json <<'EOF'
 {"api":{"addr":"127.0.0.1:18080","auth":{"username":"relay","password":"change-me"}},"log":{"level":"info"}}
 EOF
 .tools/gost/gost -C .tools/gost.json
+```
 
-# 4. 建库、建首位管理员、启动
+保持 GOST 运行，在另一个终端编译并启动网页服务。
+
+```sh
 go build -o relay ./cmd/relay
-RELAY_ADMIN_PASSWORD='换成你自己的密码' ./relay admin-init -config config.json
 ./relay serve -config config.json
 ```
 
+首次启动会创建管理员 `admin`，随机初始密码写在 `relay.db.initial-admin-password`。如果配置了其他 `db_path`，在数据库路径末尾加上 `.initial-admin-password` 即可找到对应文件。用初始账号登录后，先更换用户名和密码，再用新账号重新登录。保存成功后服务会删除初始密码文件。已有数据库继续使用原管理员账号。
+
+Windows 上将 `db_path` 放在仅运行服务的账号可访问的目录中。
+
 本地默认 `cookie_secure: false` 且允许回环目标，这两项只用于没有 HTTPS 的本地测试；生产配置会拒绝它们。
+
+## 创建通道
+
+1. 在「我的转发」点击「新建通道」。
+2. 填写带端口的目标地址，如 `target.example.com:25565`，选择 TCP 或 UDP。IPv6 地址用方括号包住，再加端口。
+3. 点击「创建并启用」，在通道详情复制 `public_host:分配的端口`。状态会自动更新，显示「已监听」后即可通过入口连接。也可以选择「仅保存」，稍后启用。
+
+域名在创建或更换目标时解析，转发使用当时选定的 IP。DNS 记录变更后，暂停通道并重新保存目标即可更新 IP。更换目标会保留入口端口。
+
+管理员可以在「全部通道」为指定账号创建通道，也可以启停、修改和删除用户的通道。代建通道计入所属账号的配额。
+
+管理员可以在「账号管理」修改通道总数、同时启用数和带宽上限。同一账号的 TCP 和 UDP 通道共享限速器，上传、下载分别受同一个 Mbps 数值限制。填 0 表示不限速。在不限速与限速之间切换时，会重建该账号的监听，旧连接可能需要重新连接。 [GOST 带宽限制](https://v3.gost.run/en/concepts/limiter/#bandwidth-limiter)
+
+「修改端口范围」只影响之后的端口分配。已有通道保留当前入口。初次升级时，现有账号、通道及配额一并保留，账号的带宽默认为不限速。
 
 ## 配置
 
@@ -71,7 +91,7 @@ RELAY_ADMIN_PASSWORD='换成你自己的密码' ./relay admin-init -config confi
 | `public_host` | 展示给客户端的入口地址，拼在端口前 |
 | `cookie_secure` | 会话 Cookie 的 Secure 属性；生产必须为 true |
 | `trusted_proxies` | 允许设置 `X-Forwarded-For` 的代理；不在列表内一律忽略 |
-| `db_path` / `port_min` / `port_max` | SQLite 路径与公网端口池 |
+| `db_path` / `port_min` / `port_max` | SQLite 路径与初始入口端口池，之后以网页保存的范围为准 |
 | `allow_private_targets` | 是否允许回环/私网/链路本地目标；生产必须为 false |
 | `self_ips` | 本机地址，永远不能作为转发目标 |
 | `gost_base_url` / `gost_username` / `gost_password` | GOST 管理 API；必须是回环地址 |
@@ -107,7 +127,7 @@ go test -race ./...
 | 查询不存在的服务 | **200 + `{"data":null}`**，必须用 `data == null` 判断存在性 |
 | 未知路由 | 404 纯文本 |
 | 重启后 | 通过 API 创建的服务全部消失，配置文件不被写回 |
-| 目标写域名 | GOST 会接受，所以固定 IP 由本项目自己强制 |
+| 目标写域名 | 面板先解析并验证，交给 GOST 的目标地址始终是固定 IP |
 | 不给 `addr` | GOST 会随机监听一个端口，所以监听地址由本项目自己强制 |
 
 因为「查询缺失返回 200」和「删除缺失返回 400」，客户端只有把**确认来自 GOST 的 40004** 才当作服务已不存在；普通 400、路由 404、超时、鉴权失败都不会用来释放端口。
@@ -127,10 +147,14 @@ go test -race ./...
 - 登录只保护管理页，**不能认证被转发的流量**。不限制来源时入口就是公开的，依赖目标服务自己的认证或白名单。
 - 会话 Cookie：host-only、HttpOnly、SameSite=Lax，生产强制 Secure。
 - 所有变更都在后端重新做授权与 CSRF 校验；隐藏按钮不是权限控制。
-- 目标只保存管理员核准的固定公网 IP，默认拒绝私网、回环、链路本地、元数据地址和本机地址；运行和对账都不解析域名。
+- 新通道默认只接受公网目标，拒绝回环、私网、链路本地和本机地址。域名的解析结果都须通过检查。生产环境可在 `self_ips` 中补充绑定在云防火墙或 NAT 上的本机公网 IP。
 - 秘密不写进代码，也不写进日志。
 
 ## 部署
+
+从一台新 VPS 开始，按 [Ubuntu VPS 部署指南](deploy/vps.md) 配置域名、防火墙、systemd 和 HTTPS。
+
+GitHub 的「Actions → Build binaries」为 Linux、macOS 和 Windows 构建 x86_64 与 ARM64 版本。进入当次运行记录，从 Artifacts 下载对应平台的包，里面包含 `relay`（Windows 为 `relay.exe`）和配置模板。 [下载 GitHub Actions 构建产物](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)
 
 交付物在 `deploy/`：
 
@@ -138,11 +162,11 @@ go test -race ./...
 - `deploy/openresty-forward.conf`：管理页站点片段，登录端点按真实对端 IP 限速
 - `deploy/relay.service`、`deploy/gost-relay.service`：systemd 单元
 
-上线前请逐条确认：域名的 A/AAAA 记录与解析方式、现有的 443 站点、上游网络与主机防火墙规则、目标服务管理者的同意，以及服务商的端口政策。首批只放行实际需要的协议与端口，不要直接放开整个端口池。
+上线前确认域名解析、现有的 443 站点、云安全组与主机防火墙规则、目标服务管理者的同意，以及服务商的端口政策。按需要设置分配范围，并让防火墙规则覆盖能分配给用户的端口及协议。
 
 ## 第一版没有做的
 
-- 每条规则的并发与流量上限：已验证 GOST v3.3.3 支持命名 `climiter` / `quotas` 并可被服务引用，但没有接入。
+- 每条通道的并发连接数和累计流量配额。
 - 目标可达性的协议级验证（所以显示「未验证」）。
 - 通过 Unix socket 暴露 GOST 管理 API（首版走回环 + 鉴权）。
 - 自助注册、多节点、高可用、通知与完整工单。
