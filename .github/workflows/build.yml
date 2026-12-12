@@ -1,0 +1,51 @@
+name: Build binaries
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.os }} / ${{ matrix.arch }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [linux, darwin, windows]
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Build and package
+        shell: bash
+        env:
+          CGO_ENABLED: '0'
+          GOOS: ${{ matrix.os }}
+          GOARCH: ${{ matrix.arch }}
+        run: |
+          mkdir -p package dist
+          archive="goward-${GOOS}-${GOARCH}"
+          binary=relay
+          if [[ "$GOOS" == windows ]]; then
+            binary=relay.exe
+          fi
+          go build -trimpath -o "package/$binary" ./cmd/relay
+          cp config.example.json config.example.production.json package/
+          if [[ "$GOOS" == windows ]]; then
+            (cd package && zip -q "../dist/$archive.zip" *)
+          else
+            tar -czf "dist/$archive.tar.gz" -C package .
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/goward-${{ matrix.os }}-${{ matrix.arch }}.${{ matrix.os == 'windows' && 'zip' || 'tar.gz' }}
+          archive: false
+          if-no-files-found: error
