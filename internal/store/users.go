@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -14,7 +15,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-const userCols = `id, username, role, enabled, max_enabled, max_saved, bandwidth_mbps, created_at, updated_at`
+const userCols = `id, username, role, enabled, requires_setup, max_enabled, max_saved, bandwidth_mbps, created_at, updated_at`
 
 const MaxBandwidthMbps = 100_000
 
@@ -25,7 +26,7 @@ func scanUser(sc scanner, extra ...any) (User, error) {
 		enabled         int
 		created, update int64
 	)
-	fields := []any{&u.ID, &u.Username, &role, &enabled, &u.MaxEnabled, &u.MaxSaved, &u.BandwidthMbps, &created, &update}
+	fields := []any{&u.ID, &u.Username, &role, &enabled, &u.RequiresSetup, &u.MaxEnabled, &u.MaxSaved, &u.BandwidthMbps, &created, &update}
 	if err := sc.Scan(append(fields, extra...)...); err != nil {
 		return User{}, err
 	}
@@ -85,7 +86,7 @@ func (s *Store) requireAdmin(ctx context.Context, tx *sql.Tx, actor Actor) error
 	if err != nil {
 		return fmt.Errorf("%w: administrator required", ErrForbidden)
 	}
-	if !u.Enabled || u.Role != RoleAdmin {
+	if !u.Enabled || u.RequiresSetup || u.Role != RoleAdmin {
 		return fmt.Errorf("%w: administrator required", ErrForbidden)
 	}
 	return nil
@@ -97,29 +98,47 @@ func (s *Store) BootstrapAdmin(ctx context.Context, username, password string) (
 	if err := validateUsername(username); err != nil {
 		return User{}, err
 	}
-	hash, err := s.hashPassword(password)
-	if err != nil {
-		return User{}, err
+	return s.bootstrapAdmin(ctx, username, false, func() (string, error) { return password, nil })
+}
+
+const InitialAdminUsername = "admin"
+
+// EnsureInitialAdmin provisions the first account on an empty database. The
+// supplied password function runs only after this transaction has reserved the
+// account, so another process cannot provision competing credentials.
+func (s *Store) EnsureInitialAdmin(ctx context.Context, password func() (string, error)) (pending bool, err error) {
+	_, err = s.bootstrapAdmin(ctx, InitialAdminUsername, true, password)
+	if errors.Is(err, ErrConflict) {
+		err = s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE requires_setup = 1)`).Scan(&pending)
+		return pending, err
 	}
+	return err == nil, err
+}
+
+func (s *Store) bootstrapAdmin(ctx context.Context, username string, requiresSetup bool, password func() (string, error)) (User, error) {
 	var out User
-	err = s.withTx(ctx, func(tx *sql.Tx) error {
-		var n int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&n); err != nil {
-			return err
-		}
-		if n > 0 {
+	err := s.withTx(ctx, func(tx *sql.Tx) error {
+		now := s.nowUnix()
+		var id int64
+		err := tx.QueryRowContext(ctx, `
+			INSERT INTO users (username, password_hash, role, requires_setup, max_enabled, max_saved, created_at, updated_at)
+			SELECT ?, '', ?, ?, 100, 100, ?, ? WHERE NOT EXISTS (SELECT 1 FROM users)
+			RETURNING id`, username, string(RoleAdmin), boolToInt(requiresSetup), now, now).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("%w: an account already exists", ErrConflict)
 		}
-		now := s.nowUnix()
-		res, err := tx.ExecContext(ctx,
-			`INSERT INTO users (username, password_hash, role, enabled, max_enabled, max_saved, created_at, updated_at)
-			 VALUES (?, ?, ?, 1, ?, ?, ?, ?)`,
-			username, hash, string(RoleAdmin), 100, 100, now, now)
 		if err != nil {
 			return err
 		}
-		id, err := res.LastInsertId()
+		plain, err := password()
 		if err != nil {
+			return err
+		}
+		hash, err := s.hashPassword(plain)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = ? WHERE id = ?`, hash, id); err != nil {
 			return err
 		}
 		out, err = getUser(ctx, tx, id)
@@ -135,6 +154,46 @@ func (s *Store) BootstrapAdmin(ctx context.Context, username, password string) (
 		return User{}, err
 	}
 	return out, nil
+}
+
+// CompleteInitialAdminSetup replaces both credentials and revokes every
+// session acquired with the initial password in the same transaction.
+func (s *Store) CompleteInitialAdminSetup(ctx context.Context, userID int64, username, password string) error {
+	if err := validateUsername(username); err != nil {
+		return err
+	}
+	hash, err := s.hashPassword(password)
+	if err != nil {
+		return err
+	}
+	return s.withTx(ctx, func(tx *sql.Tx) error {
+		var previousHash string
+		row := tx.QueryRowContext(ctx, `SELECT `+userCols+`, password_hash FROM users WHERE id = ?`, userID)
+		u, err := scanUser(row, &previousHash)
+		if err != nil {
+			return wrapNotFound(err, "initial administrator")
+		}
+		if !u.Enabled || !u.RequiresSetup || u.Role != RoleAdmin {
+			return ErrForbidden
+		}
+		if strings.EqualFold(username, u.Username) || bcrypt.CompareHashAndPassword([]byte(previousHash), []byte(password)) == nil {
+			return ErrInitialCredentials
+		}
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE users SET username = ?, password_hash = ?, requires_setup = 0, updated_at = ? WHERE id = ?`,
+			username, hash, s.nowUnix(), userID); err != nil {
+			if strings.Contains(err.Error(), "UNIQUE") {
+				return fmt.Errorf("%w: username is already used", ErrConflict)
+			}
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ?`, userID); err != nil {
+			return err
+		}
+		return s.insertAudit(ctx, tx, AuditEvent{
+			ActorID: userID, ActorName: username, Action: "user.setup", Result: "ok", SnapshotName: username,
+		})
+	})
 }
 
 // CreateUser adds an account. Only an administrator may call it.
@@ -413,9 +472,9 @@ func randomToken() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(buf), nil
 }
 
-// CreateSession issues a session token for an enabled account. Only the
-// digest of the token is stored.
-func (s *Store) CreateSession(ctx context.Context, userID int64, ttl time.Duration) (string, error) {
+// CreateSession issues a session for an authenticated account. Recheck its
+// setup state so a concurrent credential change cannot revive a stale login.
+func (s *Store) CreateSession(ctx context.Context, authenticated User, ttl time.Duration) (string, error) {
 	if ttl <= 0 {
 		ttl = 12 * time.Hour
 	}
@@ -428,17 +487,17 @@ func (s *Store) CreateSession(ctx context.Context, userID int64, ttl time.Durati
 		return "", err
 	}
 	err = s.withTx(ctx, func(tx *sql.Tx) error {
-		u, err := getUser(ctx, tx, userID)
+		u, err := getUser(ctx, tx, authenticated.ID)
 		if err != nil {
 			return err
 		}
-		if !u.Enabled {
-			return fmt.Errorf("%w: account is disabled", ErrForbidden)
+		if !u.Enabled || u.Username != authenticated.Username || u.RequiresSetup != authenticated.RequiresSetup {
+			return fmt.Errorf("%w: account changed after authentication", ErrForbidden)
 		}
 		now := s.nowUnix()
 		_, err = tx.ExecContext(ctx,
 			`INSERT INTO sessions (user_id, token_hash, csrf_token, expires_at, created_at) VALUES (?, ?, ?, ?, ?)`,
-			userID, hashToken(token), csrf, now+int64(ttl.Seconds()), now)
+			u.ID, hashToken(token), csrf, now+int64(ttl.Seconds()), now)
 		return err
 	})
 	if err != nil {

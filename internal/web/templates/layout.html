@@ -8,8 +8,9 @@
   <script src="/static/app.js"></script>
   <link rel="stylesheet" href="/static/app.css">
 </head>
-<body{{if not .User.ID}} class="guest"{{end}}>
-{{if .User.ID}}
+{{$workspace := and .User.ID (not .User.RequiresSetup)}}
+<body{{if not $workspace}} class="guest"{{end}}>
+{{if $workspace}}
 <header class="top">
   <div class="wrap bar">
     <a class="brand" href="/rules">{{template "logo"}}</a>
@@ -41,8 +42,8 @@
 {{else}}
   {{template "theme"}}
 {{end}}
-<main class="{{if .User.ID}}wrap workspace{{else}}welcome{{end}}"{{if .RefreshURL}} data-rule-refresh="{{.RefreshURL}}"{{end}}>
-  {{if .User.ID}}{{template "notice" .}}{{end}}
+<main class="{{if $workspace}}wrap workspace{{else}}welcome{{end}}"{{if .RefreshURL}} data-rule-refresh="{{.RefreshURL}}"{{end}}>
+  {{if $workspace}}{{template "notice" .}}{{end}}
   {{template "content" .}}
 </main>
 <div class="toast" role="status"></div>

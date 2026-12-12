@@ -28,6 +28,8 @@ go.work.sum
 
 # env file
 .env
+*.initial-admin-password
+.*.initial-admin-password-*
 
 # Editor/IDE
 # .idea/

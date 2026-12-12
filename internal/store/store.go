@@ -49,7 +49,7 @@ type Store struct {
 	selfIPs map[netip.Addr]struct{}
 }
 
-const schemaVersion = 2
+const schemaVersion = 3
 
 const schema = `
 CREATE TABLE IF NOT EXISTS users (
@@ -217,6 +217,7 @@ func (s *Store) migrate(ctx context.Context) error {
 			{2, "users", "bandwidth_mbps", `ALTER TABLE users ADD COLUMN bandwidth_mbps INTEGER NOT NULL DEFAULT 0 CHECK (bandwidth_mbps >= 0)`},
 			{2, "targets", "host", `ALTER TABLE targets ADD COLUMN host TEXT NOT NULL DEFAULT ''`},
 			{2, "targets", "owner_user_id", `ALTER TABLE targets ADD COLUMN owner_user_id INTEGER NOT NULL DEFAULT 0`},
+			{3, "users", "requires_setup", `ALTER TABLE users ADD COLUMN requires_setup INTEGER NOT NULL DEFAULT 0 CHECK (requires_setup IN (0, 1))`},
 		} {
 			if version >= col.version {
 				continue

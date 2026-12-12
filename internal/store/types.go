@@ -55,16 +55,17 @@ func OccupiesEnabledSlot(desired DesiredState, actual ActualState) bool {
 
 // Errors returned by the store. Callers match them with errors.Is.
 var (
-	ErrNotFound          = errors.New("store: not found")
-	ErrForbidden         = errors.New("store: forbidden")
-	ErrQuota             = errors.New("store: quota exceeded")
-	ErrPortPoolExhausted = errors.New("store: port pool exhausted")
-	ErrConflict          = errors.New("store: state conflict")
-	ErrValidation        = errors.New("store: invalid input")
-	ErrTargetAddress     = fmt.Errorf("%w: expected a host and explicit port", ErrValidation)
-	ErrTargetDNS         = fmt.Errorf("%w: target DNS lookup failed", ErrValidation)
-	ErrTargetNetwork     = fmt.Errorf("%w: target network is not allowed", ErrValidation)
-	ErrEnabledQuota      = fmt.Errorf("%w: enabled limit reached", ErrQuota)
+	ErrNotFound           = errors.New("store: not found")
+	ErrForbidden          = errors.New("store: forbidden")
+	ErrQuota              = errors.New("store: quota exceeded")
+	ErrPortPoolExhausted  = errors.New("store: port pool exhausted")
+	ErrConflict           = errors.New("store: state conflict")
+	ErrValidation         = errors.New("store: invalid input")
+	ErrInitialCredentials = fmt.Errorf("%w: both initial credentials must be changed", ErrValidation)
+	ErrTargetAddress      = fmt.Errorf("%w: expected a host and explicit port", ErrValidation)
+	ErrTargetDNS          = fmt.Errorf("%w: target DNS lookup failed", ErrValidation)
+	ErrTargetNetwork      = fmt.Errorf("%w: target network is not allowed", ErrValidation)
+	ErrEnabledQuota       = fmt.Errorf("%w: enabled limit reached", ErrQuota)
 )
 
 // Actor identifies who performs a change. UserID is 0 for the system.
@@ -78,12 +79,13 @@ var SystemActor = Actor{UserID: 0, Name: "system"}
 
 // User is an account.
 type User struct {
-	ID         int64
-	Username   string
-	Role       Role
-	Enabled    bool
-	MaxEnabled int
-	MaxSaved   int
+	ID            int64
+	Username      string
+	Role          Role
+	Enabled       bool
+	RequiresSetup bool
+	MaxEnabled    int
+	MaxSaved      int
 	// BandwidthMbps is the shared per-direction bandwidth limit for all
 	// forwarding rules owned by this account. Zero means unlimited.
 	BandwidthMbps int

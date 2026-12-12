@@ -42,18 +42,16 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 			s.internalError(w, r, err)
 			return
 		}
-		// The attempted username is deliberately not logged: a mistyped login
-		// can put a password into that field.
-		s.logf("web: login refused ip=%s", ipOrUnknown(ip))
-		b := s.base(r, "登录")
-		b.Notice = msgLoginFailed
-		b.NoticeKind = "error"
-		s.render(w, "login", http.StatusUnauthorized, b)
+		s.renderLoginFailure(w, r)
 		return
 	}
 
-	token, err := s.st.CreateSession(r.Context(), user.ID, s.cfg.SessionTTL)
+	token, err := s.st.CreateSession(r.Context(), *user, s.cfg.SessionTTL)
 	if err != nil {
+		if errors.Is(err, store.ErrForbidden) {
+			s.renderLoginFailure(w, r)
+			return
+		}
 		s.internalError(w, r, err)
 		return
 	}
@@ -66,7 +64,20 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	s.setSessionCookie(w, token)
 	s.logf("web: login ok user=%s ip=%s", user.Username, ipOrUnknown(ip))
+	if user.RequiresSetup {
+		http.Redirect(w, r, initialSetupPath, http.StatusSeeOther)
+		return
+	}
 	http.Redirect(w, r, "/rules", http.StatusSeeOther)
+}
+
+func (s *Server) renderLoginFailure(w http.ResponseWriter, r *http.Request) {
+	// A mistyped login can put a password into the username field.
+	s.logf("web: login refused ip=%s", ipOrUnknown(clientIPFrom(r)))
+	b := s.base(r, "登录")
+	b.Notice = msgLoginFailed
+	b.NoticeKind = "error"
+	s.render(w, "login", http.StatusUnauthorized, b)
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {

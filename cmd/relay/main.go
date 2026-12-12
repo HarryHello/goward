@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -129,6 +130,20 @@ func serve(args []string) error {
 	}
 	defer st.Close()
 
+	passwordPath, err := filepath.Abs(rt.DBPath + ".initial-admin-password")
+	if err != nil {
+		return err
+	}
+	pending, err := st.EnsureInitialAdmin(ctx, func() (string, error) {
+		return initialAdminPassword(passwordPath)
+	})
+	if err != nil {
+		return fmt.Errorf("initialize administrator: %w", err)
+	}
+	if pending {
+		logger.Info("initial administrator setup required", "username", store.InitialAdminUsername, "password_file", passwordPath)
+	}
+
 	client, err := gost.NewHTTPClient(gost.HTTPConfig{
 		BaseURL:  rt.GostBaseURL,
 		Username: rt.GostUsername,
@@ -153,6 +168,11 @@ func serve(args []string) error {
 		TrustedProxies: rt.TrustedProxies,
 		SessionTTL:     rt.SessionTTL,
 		Waker:          rec,
+		InitialAdminFinished: func() {
+			if err := os.Remove(passwordPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+				logger.Warn("remove expired initial administrator password file", "error", err)
+			}
+		},
 	})
 	if err != nil {
 		return fmt.Errorf("web: %w", err)

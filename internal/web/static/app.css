@@ -307,6 +307,8 @@ input[type="text"] + .reveal .icon:first-child,
   box-shadow: var(--floating);
 }
 [data-theme="dark"] :is(.login, .error-page) { border-color: var(--line); background: var(--surface); }
+.setup-intro { color: var(--muted); margin: 8px 0 24px; }
+.setup-logout { margin-top: 14px; text-align: center; }
 .login .brand { display: flex; justify-content: center; font-size: 36px; gap: 10px; }
 .tagline {
   margin: 7px 0 32px;
@@ -747,7 +749,7 @@ dialog > form > button { width: 100%; min-height: 44px; }
     background-size: auto 56%;
     mask-image: linear-gradient(black 42%, transparent 56%);
   }
-  .welcome {
+  .welcome:not(:has(.setup)) {
     align-items: start;
     padding-top: clamp(200px, 40svh, 100svh - 470px);
     padding-bottom: 24px;

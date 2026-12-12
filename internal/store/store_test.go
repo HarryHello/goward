@@ -371,7 +371,11 @@ func TestDisableUserCascadesAndRevokesSessions(t *testing.T) {
 	if err := w.s.EnableRule(ctx, w.friend, r.ID); err != nil {
 		t.Fatalf("enable: %v", err)
 	}
-	token, err := w.s.CreateSession(ctx, w.friend.UserID, 0)
+	friend, err := w.s.Authenticate(ctx, "friend", "friend-password")
+	if err != nil {
+		t.Fatalf("authenticate: %v", err)
+	}
+	token, err := w.s.CreateSession(ctx, *friend, 0)
 	if err != nil {
 		t.Fatalf("session: %v", err)
 	}
@@ -529,7 +533,7 @@ func TestSessionsAndAuthentication(t *testing.T) {
 		t.Fatalf("authenticate: %v", err)
 	}
 
-	token, err := w.s.CreateSession(ctx, u.ID, 0)
+	token, err := w.s.CreateSession(ctx, *u, 0)
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}

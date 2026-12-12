@@ -1,0 +1,37 @@
+{{define "content"}}
+<section class="login setup" aria-labelledby="setup-title">
+  <h1 id="setup-title">设置管理员账号</h1>
+  <p class="setup-intro">首次登录需要更换初始用户名和密码。</p>
+  {{template "notice" .}}
+  <form class="form" method="post" action="/setup">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <label>新用户名
+      <span class="field">
+        {{template "icon" "user"}}
+        <input type="text" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="64" placeholder="用户名不能包含空格" value="{{.Username}}" required autofocus>
+      </span>
+    </label>
+    <div class="password">
+      <label for="setup-password">新密码</label>
+      <span class="field">
+        {{template "icon" "lock"}}
+        <input type="password" id="setup-password" name="password" autocomplete="new-password" minlength="8" maxlength="72" placeholder="至少 8 位密码" required>
+        <button type="button" class="icon-button reveal" aria-label="显示密码" hidden>
+          {{template "icon" "eye"}}{{template "icon" "eye-off"}}
+        </button>
+      </span>
+    </div>
+    <label>确认新密码
+      <span class="field">
+        {{template "icon" "lock"}}
+        <input type="password" name="confirm_password" autocomplete="new-password" minlength="8" maxlength="72" required>
+      </span>
+    </label>
+    <button type="submit" class="primary">保存并重新登录</button>
+  </form>
+  <form class="setup-logout" method="post" action="/logout">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <button type="submit" class="quiet">退出登录</button>
+  </form>
+</section>
+{{end}}

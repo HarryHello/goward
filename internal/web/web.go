@@ -54,6 +54,9 @@ type Config struct {
 	// Waker is told to converge after a mutation that can change recorded
 	// intent. It may be nil.
 	Waker Waker
+
+	// InitialAdminFinished removes the local password file after setup commits.
+	InitialAdminFinished func()
 }
 
 const (
@@ -62,6 +65,7 @@ const (
 	defaultSessionTTL = 12 * time.Hour
 	maxFormBytes      = 64 << 10
 	auditLimit        = 200
+	initialSetupPath  = "/setup"
 )
 
 // Server serves the management site.
@@ -119,6 +123,8 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("GET /login", s.handleLoginForm)
 	mux.HandleFunc("POST /login", s.handleLogin)
 	mux.HandleFunc("POST /logout", s.handleLogout)
+	mux.HandleFunc("GET "+initialSetupPath, s.handleInitialSetup)
+	mux.HandleFunc("POST "+initialSetupPath, s.handleCompleteInitialSetup)
 
 	mux.HandleFunc("GET /rules", s.handleRules)
 	mux.HandleFunc("GET /rules/new", s.handleNewChannel)
@@ -242,6 +248,10 @@ func (s *Server) withSession(next http.Handler) http.Handler {
 			sess, err := s.st.Session(r.Context(), c.Value)
 			switch {
 			case err == nil:
+				if sess.User.RequiresSetup && r.URL.Path != initialSetupPath && r.URL.Path != "/logout" {
+					http.Redirect(w, r, initialSetupPath, http.StatusSeeOther)
+					return
+				}
 				r = r.WithContext(context.WithValue(r.Context(), ctxSession, sess))
 			case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrForbidden):
 				s.clearSessionCookie(w)
@@ -488,7 +498,7 @@ func (s *Server) base(r *http.Request, title string) base {
 	if sess := sessionFrom(r); sess != nil {
 		b.User = sess.User
 		b.CSRF = sess.CSRFToken
-		b.IsAdmin = sess.User.Role == store.RoleAdmin
+		b.IsAdmin = sess.User.Role == store.RoleAdmin && !sess.User.RequiresSetup
 	}
 	return b
 }
@@ -549,7 +559,7 @@ var templateFuncs = template.FuncMap{
 }
 
 var pages = []string{
-	"login", "rules", "rule", "channel", "error",
+	"login", "setup", "rules", "rule", "channel", "error",
 	"admin_accounts", "admin_rules", "admin_audit",
 }
 
