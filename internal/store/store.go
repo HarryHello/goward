@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -14,18 +16,22 @@ import (
 
 // Config tunes the store.
 type Config struct {
-	// PortMin and PortMax bound the public port pool. Every rule holds one
-	// port exclusively, even when TCP and UDP could technically share it.
+	// PortMin and PortMax initialize the public port pool before an
+	// administrator changes it in the web console.
 	PortMin int
 	PortMax int
 
-	// AllowPrivateTargets permits loopback, private, link-local and metadata
-	// addresses as targets. It exists for local development only and must
-	// stay false in production.
+	// AllowPrivateTargets is for local development and must stay false in
+	// production. Self-service channels still exclude link-local targets.
 	AllowPrivateTargets bool
 	// SelfIPs are addresses belonging to this host. They are never valid
 	// targets, otherwise a rule could forward to the relay itself.
 	SelfIPs []string
+	// PublicHost is the configured relay entry host. New channels may not
+	// point at it.
+	PublicHost string
+	// LookupNetIP supplies target DNS resolution. Nil uses the OS resolver.
+	LookupNetIP func(context.Context, string, string) ([]netip.Addr, error)
 
 	// BcryptCost is the password hashing cost. Zero means bcrypt.DefaultCost.
 	BcryptCost int
@@ -38,11 +44,12 @@ type Config struct {
 
 // Store is the SQLite-backed data layer.
 type Store struct {
-	db  *sql.DB
-	cfg Config
+	db      *sql.DB
+	cfg     Config
+	selfIPs map[netip.Addr]struct{}
 }
 
-const schemaVersion = 1
+const schemaVersion = 2
 
 const schema = `
 CREATE TABLE IF NOT EXISTS users (
@@ -131,11 +138,17 @@ CREATE TABLE IF NOT EXISTS target_requests (
   resolved_by INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS target_requests_user ON target_requests(user_id);
+
+CREATE TABLE IF NOT EXISTS settings (
+  id       INTEGER PRIMARY KEY CHECK (id = 1),
+  port_min INTEGER NOT NULL CHECK (port_min BETWEEN 1 AND 65535),
+  port_max INTEGER NOT NULL CHECK (port_max BETWEEN port_min AND 65535)
+);
 `
 
 // Open opens (creating if needed) the database at path and applies migrations.
 func Open(ctx context.Context, path string, cfg Config) (*Store, error) {
-	if cfg.PortMin <= 0 || cfg.PortMax < cfg.PortMin || cfg.PortMax > 65535 {
+	if !(PortRange{Min: cfg.PortMin, Max: cfg.PortMax}).valid() {
 		return nil, fmt.Errorf("%w: unusable port pool %d-%d", ErrValidation, cfg.PortMin, cfg.PortMax)
 	}
 	if cfg.BusyRetries <= 0 {
@@ -147,6 +160,10 @@ func Open(ctx context.Context, path string, cfg Config) (*Store, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
+	if cfg.LookupNetIP == nil {
+		cfg.LookupNetIP = net.DefaultResolver.LookupNetIP
+	}
+	selfIPs := channelSelfIPs(ctx, cfg)
 
 	// busy_timeout and foreign_keys are per physical connection; journal_mode
 	// is persistent once set.
@@ -167,7 +184,7 @@ func Open(ctx context.Context, path string, cfg Config) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("store: ping: %w", err)
 	}
-	s := &Store{db: db, cfg: cfg}
+	s := &Store{db: db, cfg: cfg, selfIPs: selfIPs}
 	if err := s.migrate(ctx); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -181,17 +198,52 @@ func (s *Store) Close() error { return s.db.Close() }
 // Ping reports whether the database is reachable.
 func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
 
-// PortPool returns the configured public port range.
-func (s *Store) PortPool() (int, int) { return s.cfg.PortMin, s.cfg.PortMax }
-
 func (s *Store) migrate(ctx context.Context) error {
-	if _, err := s.db.ExecContext(ctx, schema); err != nil {
-		return fmt.Errorf("store: migrate: %w", err)
-	}
-	if _, err := s.db.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", schemaVersion)); err != nil {
-		return fmt.Errorf("store: migrate version: %w", err)
-	}
-	return nil
+	return s.withTx(ctx, func(tx *sql.Tx) error {
+		var version int
+		if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+			return fmt.Errorf("store: read schema version: %w", err)
+		}
+		if version > schemaVersion {
+			return fmt.Errorf("store: database schema %d is newer than supported version %d", version, schemaVersion)
+		}
+		if _, err := tx.ExecContext(ctx, schema); err != nil {
+			return fmt.Errorf("store: migrate: %w", err)
+		}
+		for _, col := range []struct {
+			version                int
+			table, name, statement string
+		}{
+			{2, "users", "bandwidth_mbps", `ALTER TABLE users ADD COLUMN bandwidth_mbps INTEGER NOT NULL DEFAULT 0 CHECK (bandwidth_mbps >= 0)`},
+			{2, "targets", "host", `ALTER TABLE targets ADD COLUMN host TEXT NOT NULL DEFAULT ''`},
+			{2, "targets", "owner_user_id", `ALTER TABLE targets ADD COLUMN owner_user_id INTEGER NOT NULL DEFAULT 0`},
+		} {
+			if version >= col.version {
+				continue
+			}
+			// An earlier user_version can coexist with these additive columns.
+			var exists bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+				SELECT 1 FROM pragma_table_info(?) WHERE name = ?)`,
+				col.table, col.name).Scan(&exists); err != nil {
+				return err
+			}
+			if !exists {
+				if _, err := tx.ExecContext(ctx, col.statement); err != nil {
+					return fmt.Errorf("store: migrate to version %d: %w", col.version, err)
+				}
+			}
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT OR IGNORE INTO settings (id, port_min, port_max) VALUES (1, ?, ?)`,
+			s.cfg.PortMin, s.cfg.PortMax); err != nil {
+			return fmt.Errorf("store: initialize settings: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", schemaVersion)); err != nil {
+			return fmt.Errorf("store: migrate version: %w", err)
+		}
+		return nil
+	})
 }
 
 func (s *Store) nowTime() time.Time { return s.cfg.Now().UTC() }

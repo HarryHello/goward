@@ -1,7 +1,7 @@
 {{define "content"}}
 <section class="overview" aria-labelledby="overview-title">
   <h1 id="overview-title">我的转发</h1>
-  <div class="quotas">
+  <div class="quotas" id="rule-quotas" data-rule-fragment>
     <div>
       <span>{{template "icon" "signal"}}已启用 <b>{{.Usage.Enabled}} / {{.User.MaxEnabled}}</b></span>
       <progress aria-label="已启用 {{.Usage.Enabled}} / {{.User.MaxEnabled}}" value="{{.Usage.Enabled}}" max="{{or .User.MaxEnabled 1}}"></progress>
@@ -11,80 +11,26 @@
       <progress aria-label="已保存 {{.Usage.Saved}} / {{.User.MaxSaved}}" value="{{.Usage.Saved}}" max="{{or .User.MaxSaved 1}}"></progress>
     </div>
   </div>
+  <p class="overview-bandwidth">账号带宽 {{if .User.BandwidthMbps}}{{.User.BandwidthMbps}} Mbps / 单向{{else}}不限速{{end}}</p>
 </section>
 
 <section aria-labelledby="rules-title">
   <div class="toolbar">
-    <h2 id="rules-title">转发规则 <span class="count">{{len .Rules}}</span></h2>
+    <h2 id="rules-title">转发通道 <span class="count" id="rule-count" data-rule-fragment>{{len .Rules}}</span></h2>
     <a class="icon-button refresh" href="/rules" aria-label="刷新状态" title="刷新状态">{{template "icon" "refresh"}}</a>
-    <div class="actions">
-      <a class="button{{if not (or .Targets .IsAdmin)}} primary{{end}}" href="#request" aria-haspopup="dialog">{{template "icon" "target"}}申请新目标</a>
-      {{if .Targets}}
-      <a class="button primary" href="#create" aria-haspopup="dialog">{{template "icon" "plus"}}新建转发</a>
-      {{else if .IsAdmin}}
-      <a class="button primary" href="/admin/targets">{{template "icon" "plus"}}管理目标</a>
-      {{end}}
-    </div>
+    <a class="button primary" href="/rules/new">{{template "icon" "plus"}}新建通道</a>
   </div>
-  <div class="panel">
+  <div class="panel" id="rule-list" data-rule-fragment>
     {{if .Rules}}
       {{template "rule-head"}}
-      {{range .Rules}}{{template "rulecard" (card . $.CSRF)}}{{end}}
+      {{range .Rules}}{{template "rulecard" (card . $.CSRF false)}}{{end}}
     {{else}}
     <div class="empty">
       {{template "icon" "signal"}}
-      <h3>还没有转发规则</h3>
-      {{if .Targets}}
-      <p>点击「新建转发」，选择目标后即可获得入口地址。</p>
-      {{else if .IsAdmin}}
-      <p>请先在「转发目标」中添加目标，并授权给自己的账号。</p>
-      {{else}}
-      <p>请先申请新目标。管理员授权后，你就可以新建转发。</p>
-      {{end}}
+      <h3>还没有转发通道</h3>
+      <p>新建一条通道，填写目标地址后即可获得入口。</p>
     </div>
     {{end}}
   </div>
-  {{if and .Rules (not .Targets)}}<p class="hint">目前没有已授权的目标。获得授权后即可新建转发。</p>{{end}}
 </section>
-
-{{if .Requests}}
-<section aria-labelledby="history-title">
-  <div class="toolbar">
-    <h2 id="history-title">申请记录 <span class="count">{{len .Requests}}</span></h2>
-  </div>
-  {{template "requests" .}}
-</section>
-{{end}}
-
-{{if .Targets}}
-<dialog id="create" aria-labelledby="create-title">
-  {{template "close"}}
-  <h2 id="create-title">新建转发</h2>
-  <form class="form" method="post" action="/rules">
-    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-    <label>转发名称<input type="text" name="name" maxlength="64" required placeholder="例如，周末生存服"></label>
-    <label>转发目标
-      <select name="target_id" required>
-        {{range .Targets}}<option value="{{.ID}}">{{.Label}}</option>{{end}}
-      </select>
-    </label>
-    <p class="hint">协议由目标决定。新建的规则默认暂停，启用后才会开始监听。</p>
-    <button type="submit" class="primary">创建转发</button>
-  </form>
-</dialog>
-{{end}}
-
-<dialog id="request" aria-labelledby="request-title">
-  {{template "close"}}
-  <h2 id="request-title">申请新目标</h2>
-  <form class="form" method="post" action="/requests">
-    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-    <label>目标名称<input type="text" name="name" maxlength="64" required placeholder="例如，朋友的生存服"></label>
-    <label>主机或 IP<input type="text" name="host" maxlength="255" required placeholder="输入域名或 IP 地址" spellcheck="false" autocapitalize="none"></label>
-    <div class="pair">{{template "protocol"}}{{template "port"}}</div>
-    {{template "note"}}
-    <p class="hint">提交申请不会连接该地址。管理员核定固定 IP 并授权后，你就可以选择这个目标。</p>
-    <button type="submit" class="primary">提交申请</button>
-  </form>
-</dialog>
 {{end}}

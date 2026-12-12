@@ -16,11 +16,9 @@
     <nav aria-label="主导航">
       <a href="/rules"{{if eq .Nav "rules"}} aria-current="page"{{end}}>我的转发</a>
       {{if .IsAdmin}}
-      <a href="/admin/accounts"{{if eq .Nav "accounts"}} aria-current="page"{{end}}>账号<span>管理</span></a>
-      <a href="/admin/targets"{{if eq .Nav "targets"}} aria-current="page"{{end}}><span>转发</span>目标</a>
-      <a href="/admin/rules"{{if eq .Nav "allrules"}} aria-current="page"{{end}}>全部规则</a>
-      <a href="/admin/requests"{{if eq .Nav "requests"}} aria-current="page"{{end}}><span>申请</span>审核</a>
-      <a href="/admin/audit"{{if eq .Nav "audit"}} aria-current="page"{{end}}>审计<span>日志</span></a>
+      <a href="/admin/accounts"{{if eq .Nav "accounts"}} aria-current="page"{{end}}>账号管理</a>
+      <a href="/admin/rules"{{if eq .Nav "allrules"}} aria-current="page"{{end}}>全部通道</a>
+      <a href="/admin/audit"{{if eq .Nav "audit"}} aria-current="page"{{end}}>审计日志</a>
       {{end}}
     </nav>
     {{template "theme"}}
@@ -43,7 +41,7 @@
 {{else}}
   {{template "theme"}}
 {{end}}
-<main class="{{if .User.ID}}wrap workspace{{else}}welcome{{end}}">
+<main class="{{if .User.ID}}wrap workspace{{else}}welcome{{end}}"{{if .RefreshURL}} data-rule-refresh="{{.RefreshURL}}"{{end}}>
   {{if .User.ID}}{{template "notice" .}}{{end}}
   {{template "content" .}}
 </main>
@@ -114,18 +112,4 @@
 
 {{define "availability"}}
 <span class="status {{if .}}ok{{else}}muted{{end}}">{{if .}}已启用{{else}}已停用{{end}}</span>
-{{end}}
-
-{{define "protocol"}}
-<label>协议
-  <select name="protocol"><option value="tcp">TCP</option><option value="udp">UDP</option></select>
-</label>
-{{end}}
-
-{{define "port"}}
-<label>端口<input type="number" name="port" min="1" max="65535" inputmode="numeric" placeholder="1 – 65535" required></label>
-{{end}}
-
-{{define "note"}}
-<label>备注<input type="text" name="note" maxlength="255" placeholder="选填"></label>
 {{end}}

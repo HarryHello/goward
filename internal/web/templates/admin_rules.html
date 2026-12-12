@@ -1,38 +1,47 @@
 {{define "content"}}
 <div class="toolbar">
-  <h1>全部规则 <span class="count">{{len .Rules}}</span></h1>
-  {{if .Rules}}{{template "search" "搜索账号、规则或地址"}}{{end}}
+  <h1>全部通道 <span class="count" id="rule-count" data-rule-fragment>{{len .Rules}}</span></h1>
+  {{template "search" "搜索账号、通道或地址"}}
+  <a class="button primary" href="/admin/rules/new">{{template "icon" "plus"}}新建通道</a>
 </div>
-{{if .Rules}}
-<div class="panel">
+<div class="panel rule-table" id="rule-list" data-rule-fragment>
+  {{if .Rules}}
   <table>
-    <thead><tr><th>账号</th><th>转发名称</th><th>协议</th><th>入口地址</th><th>转发目标</th><th>状态</th><th>操作</th></tr></thead>
+    <thead><tr><th>账号</th><th>通道名称</th><th>协议</th><th>入口地址</th><th>目标地址</th><th>状态</th><th>操作</th></tr></thead>
     <tbody>
       {{range .Rules}}
       <tr>
         <td data-label="账号">{{.Owner}}</td>
-        <td data-label="转发名称"><strong>{{.Name}}</strong></td>
+        <td data-label="通道名称"><strong><a href="{{.URL}}">{{.Name}}</a></strong></td>
         <td data-label="协议"><span class="protocol {{.Protocol}}">{{.Protocol}}</span></td>
         <td data-label="入口地址">{{template "endpoint" .Entry}}</td>
-        <td data-label="转发目标">{{.TargetName}}<small>可达性{{.Reachability}}</small></td>
+        <td data-label="目标地址">{{if .Destination}}<code>{{.Destination}}</code>{{else}}{{.TargetName}}{{end}}<small>可达性{{.Reachability}}</small></td>
         <td data-label="状态">
-          <span class="status {{.Status.Class}}">{{.Status.Label}}</span>
+          {{template "rule-status" .}}
           {{if .LastError}}<small class="error">最后错误　{{.LastError}}</small>{{end}}
         </td>
         <td data-label="操作">
-          {{if .CanPause}}
-          <form method="post" action="/admin/rules/{{.ID}}/pause">
-            <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-            <button type="submit" class="small">{{template "icon" "pause"}}暂停</button>
-          </form>
-          {{else}}—{{end}}
+          <div class="actions">
+            {{if .CanEnable}}
+            <form method="post" action="{{.URL}}/enable">
+              <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+              <button type="submit" class="small start">{{template "icon" "play"}}启用</button>
+            </form>
+            {{else if .CanPause}}
+            <form method="post" action="{{.URL}}/pause">
+              <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+              <button type="submit" class="small">{{template "icon" "pause"}}暂停</button>
+            </form>
+            {{end}}
+            <a class="button small" href="{{.URL}}">{{if .CanRename}}管理{{else}}详情{{end}}</a>
+          </div>
         </td>
       </tr>
       {{end}}
     </tbody>
   </table>
+  {{else}}
+  {{template "empty" "还没有转发通道"}}
+  {{end}}
 </div>
-{{else}}
-  {{template "empty" "还没有转发规则"}}
-{{end}}
 {{end}}

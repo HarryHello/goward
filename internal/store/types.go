@@ -7,6 +7,7 @@ package store
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"strconv"
 	"time"
@@ -60,6 +61,10 @@ var (
 	ErrPortPoolExhausted = errors.New("store: port pool exhausted")
 	ErrConflict          = errors.New("store: state conflict")
 	ErrValidation        = errors.New("store: invalid input")
+	ErrTargetAddress     = fmt.Errorf("%w: expected a host and explicit port", ErrValidation)
+	ErrTargetDNS         = fmt.Errorf("%w: target DNS lookup failed", ErrValidation)
+	ErrTargetNetwork     = fmt.Errorf("%w: target network is not allowed", ErrValidation)
+	ErrEnabledQuota      = fmt.Errorf("%w: enabled limit reached", ErrQuota)
 )
 
 // Actor identifies who performs a change. UserID is 0 for the system.
@@ -79,17 +84,21 @@ type User struct {
 	Enabled    bool
 	MaxEnabled int
 	MaxSaved   int
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
+	// BandwidthMbps is the shared per-direction bandwidth limit for all
+	// forwarding rules owned by this account. Zero means unlimited.
+	BandwidthMbps int
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
 }
 
 // NewUser describes an account to create.
 type NewUser struct {
-	Username   string
-	Password   string
-	Role       Role
-	MaxEnabled int
-	MaxSaved   int
+	Username      string
+	Password      string
+	Role          Role
+	MaxEnabled    int
+	MaxSaved      int
+	BandwidthMbps int
 }
 
 // Session is a resolved web session.
@@ -99,13 +108,14 @@ type Session struct {
 	ExpiresAt time.Time
 }
 
-// Target is an administrator-approved forwarding destination: one protocol,
-// one fixed IP and one port.
+// Target is a forwarding destination. Legacy shared targets have no owner.
 type Target struct {
 	ID        int64
 	Name      string
 	Protocol  string
 	IP        string
+	Host      string
+	OwnerID   int64
 	Port      int
 	Note      string
 	Enabled   bool
@@ -118,6 +128,13 @@ func (t Target) Addr() string {
 	return net.JoinHostPort(t.IP, strconv.Itoa(t.Port))
 }
 
+func (t Target) DisplayAddr() string {
+	if t.Host == "" {
+		return t.Addr()
+	}
+	return net.JoinHostPort(t.Host, strconv.Itoa(t.Port))
+}
+
 // NewTarget describes a target to create.
 type NewTarget struct {
 	Name     string
@@ -127,7 +144,7 @@ type NewTarget struct {
 	Note     string
 }
 
-// Rule is one forwarding rule: one owner, one approved target, one public port.
+// Rule is one forwarding rule: one owner, one target, one public port.
 type Rule struct {
 	ID         int64
 	UserID     int64
@@ -149,18 +166,22 @@ type RuleView struct {
 	TargetName string
 	Protocol   string
 	TargetAddr string
+	// Destination is the address the owner entered for a self-service rule.
+	Destination string
 }
 
 // RuleSpec is what the reconciler needs to converge one rule.
 type RuleSpec struct {
-	RuleID     int64
-	Version    int64
-	Desired    DesiredState
-	Actual     ActualState
-	LastError  string
-	PublicPort int
-	Protocol   string
-	TargetAddr string
+	RuleID        int64
+	UserID        int64
+	BandwidthMbps int
+	Version       int64
+	Desired       DesiredState
+	Actual        ActualState
+	LastError     string
+	PublicPort    int
+	Protocol      string
+	TargetAddr    string
 	// Authorized is false once the owner is disabled, the target is disabled
 	// or the grant was revoked. Such a rule must never be brought up.
 	Authorized bool

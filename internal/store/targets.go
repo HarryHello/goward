@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-const targetCols = `id, name, protocol, ip, port, note, enabled, created_at, updated_at`
+const targetCols = `id, name, protocol, ip, port, note, enabled, created_at, updated_at, host, owner_user_id`
 
 func scanTarget(sc scanner) (Target, error) {
 	var (
@@ -16,7 +16,7 @@ func scanTarget(sc scanner) (Target, error) {
 		enabled         int
 		created, update int64
 	)
-	if err := sc.Scan(&t.ID, &t.Name, &t.Protocol, &t.IP, &t.Port, &t.Note, &enabled, &created, &update); err != nil {
+	if err := sc.Scan(&t.ID, &t.Name, &t.Protocol, &t.IP, &t.Port, &t.Note, &enabled, &created, &update, &t.Host, &t.OwnerID); err != nil {
 		return Target{}, err
 	}
 	t.Enabled = enabled != 0

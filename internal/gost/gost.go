@@ -46,6 +46,11 @@ func ServiceName(ruleID int64) string {
 	return NamePrefix + strconv.FormatInt(ruleID, 10)
 }
 
+// BandwidthName is shared by every listener owned by one account.
+func BandwidthName(userID int64) string {
+	return "goward-bandwidth-" + strconv.FormatInt(userID, 10)
+}
+
 // OwnsName reports whether name is inside this project's namespace.
 func OwnsName(name string) bool {
 	return strings.HasPrefix(name, NamePrefix) && len(name) > len(NamePrefix)
@@ -61,8 +66,11 @@ type ServiceSpec struct {
 	// Protocol is tcp or udp.
 	Protocol Protocol
 	// Target is a literal IP:port. Hostnames are rejected: targets are fixed
-	// at approval time and are never resolved at runtime.
+	// when saved and are never resolved by GOST.
 	Target string
+	// BandwidthLimiter refers to a named GOST limiter that already exists.
+	BandwidthLimiter   string
+	BandwidthUnlimited bool
 
 	// UDPKeepalive and UDPIdleTTL apply to UDP listeners only.
 	UDPKeepalive bool
@@ -71,12 +79,14 @@ type ServiceSpec struct {
 
 // ServiceState is the observed state of a service inside GOST.
 type ServiceState struct {
-	Name      string
-	Addr      string
-	Protocol  Protocol
-	State     string
-	Listening bool
-	LastEvent string
+	Name               string
+	Addr               string
+	Protocol           Protocol
+	State              string
+	Listening          bool
+	LastEvent          string
+	BandwidthLimiter   string
+	BandwidthUnlimited bool
 }
 
 // Errors returned by Client implementations. Callers must tell them apart:
@@ -112,6 +122,10 @@ type Client interface {
 	// ListServices returns every service GOST knows about, including ones
 	// outside this project's namespace; callers filter with OwnsName.
 	ListServices(ctx context.Context) ([]ServiceState, error)
+
+	// EnsureBandwidth creates or updates the shared ingress and egress limiter
+	// for userID. The two directions are limited independently.
+	EnsureBandwidth(ctx context.Context, userID int64, mbps int) error
 
 	// Ping reports whether the management API is reachable and the credentials
 	// are accepted.

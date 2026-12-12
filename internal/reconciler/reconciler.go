@@ -157,6 +157,7 @@ func (r *Reconciler) pass(ctx context.Context) (bool, error) {
 
 	realign := false
 	known := make(map[string]bool, len(rules))
+	bandwidth := make(map[int64]error)
 	for _, rule := range rules {
 		name := gost.ServiceName(rule.RuleID)
 		known[name] = true
@@ -166,7 +167,21 @@ func (r *Reconciler) pass(ctx context.Context) (bool, error) {
 			state := state
 			cur = &state
 		}
-		changed, err := r.convergeRule(ctx, rule, cur)
+		var changed bool
+		var err error
+		if rule.Desired == store.DesiredEnabled && rule.Authorized {
+			bandwidthErr, ready := bandwidth[rule.UserID]
+			if !ready {
+				bandwidthErr = r.gost.EnsureBandwidth(ctx, rule.UserID, rule.BandwidthMbps)
+				bandwidth[rule.UserID] = bandwidthErr
+				if bandwidthErr != nil {
+					r.log.Warn("could not configure account bandwidth", "user", rule.UserID, "err", bandwidthErr)
+				}
+			}
+			changed, err = r.ensureListening(ctx, rule, name, cur, bandwidthErr)
+		} else {
+			changed, err = r.ensureGone(ctx, rule, name, cur)
+		}
 		if err != nil {
 			return false, err
 		}
@@ -203,17 +218,20 @@ func (r *Reconciler) noteAPIUp() {
 	}
 }
 
-func (r *Reconciler) convergeRule(ctx context.Context, rule store.RuleSpec, cur *gost.ServiceState) (bool, error) {
-	name := gost.ServiceName(rule.RuleID)
-	// A rule that lost its authorisation is never brought up, whatever its
-	// recorded intent says.
-	if rule.Desired == store.DesiredEnabled && rule.Authorized {
-		return r.ensureListening(ctx, rule, name, cur)
+func (r *Reconciler) ensureListening(ctx context.Context, rule store.RuleSpec, name string, cur *gost.ServiceState, bandwidthErr error) (bool, error) {
+	spec := r.spec(rule)
+	if cur != nil && (bandwidthErr != nil || !bandwidthMatches(cur, spec)) {
+		// The cap must be in place before we accept new connections. GOST
+		// also keeps a service's cached limiter when the registry returns
+		// nil, so rebind its listener when switching to unlimited.
+		if err := r.removeService(ctx, name); err != nil {
+			return r.record(ctx, rule, store.ActualUnknown, "无法应用账号带宽设置，监听状态未知")
+		}
+		cur = nil
 	}
-	return r.ensureGone(ctx, rule, name, cur)
-}
-
-func (r *Reconciler) ensureListening(ctx context.Context, rule store.RuleSpec, name string, cur *gost.ServiceState) (bool, error) {
+	if bandwidthErr != nil {
+		return r.record(ctx, rule, store.ActualFailed, "账号带宽设置暂未生效，系统将重试")
+	}
 	if cur != nil {
 		if cur.Listening {
 			return r.record(ctx, rule, store.ActualListening, "")
@@ -224,7 +242,7 @@ func (r *Reconciler) ensureListening(ctx context.Context, rule store.RuleSpec, n
 		return r.record(ctx, rule, store.ActualUnknown, "service present but not confirmed listening")
 	}
 
-	if err := r.gost.CreateService(ctx, r.spec(rule)); err != nil {
+	if err := r.gost.CreateService(ctx, spec); err != nil {
 		switch {
 		case errors.Is(err, gost.ErrBind), errors.Is(err, gost.ErrInvalid):
 			// GOST confirmed that nothing is listening.
@@ -244,9 +262,22 @@ func (r *Reconciler) ensureListening(ctx context.Context, rule store.RuleSpec, n
 		return r.record(ctx, rule, store.ActualUnknown, err.Error())
 	}
 	if state == nil || !state.Listening {
-		return r.record(ctx, rule, store.ActualUnknown, "created but not confirmed listening")
+		// The create API returns just before its serving goroutine may set
+		// ready. A second pass can confirm it without waiting a full tick.
+		_, err := r.record(ctx, rule, store.ActualUnknown, "created but not confirmed listening")
+		return true, err
+	}
+	if !bandwidthMatches(state, spec) {
+		if err := r.removeService(ctx, name); err != nil {
+			return r.record(ctx, rule, store.ActualUnknown, "无法应用账号带宽设置，监听状态未知")
+		}
+		return r.record(ctx, rule, store.ActualFailed, "账号带宽设置暂未生效，系统将重试")
 	}
 	return r.record(ctx, rule, store.ActualListening, "")
+}
+
+func bandwidthMatches(state *gost.ServiceState, spec gost.ServiceSpec) bool {
+	return state.BandwidthLimiter == spec.BandwidthLimiter && state.BandwidthUnlimited == spec.BandwidthUnlimited
 }
 
 func (r *Reconciler) ensureGone(ctx context.Context, rule store.RuleSpec, name string, cur *gost.ServiceState) (bool, error) {
@@ -272,7 +303,7 @@ func (r *Reconciler) ensureGone(ctx context.Context, rule store.RuleSpec, name s
 
 	lastErr := ""
 	if rule.Desired == store.DesiredEnabled && !rule.Authorized {
-		lastErr = "授权已撤销，监听已撤下"
+		lastErr = "账号或目标不符合启用条件，已停止监听"
 	}
 	return r.record(ctx, rule, store.ActualStopped, lastErr)
 }
@@ -313,10 +344,12 @@ func (r *Reconciler) removeService(ctx context.Context, name string) error {
 
 func (r *Reconciler) spec(rule store.RuleSpec) gost.ServiceSpec {
 	spec := gost.ServiceSpec{
-		Name:     gost.ServiceName(rule.RuleID),
-		Listen:   net.JoinHostPort(r.cfg.ListenHost, strconv.Itoa(rule.PublicPort)),
-		Protocol: gost.Protocol(rule.Protocol),
-		Target:   rule.TargetAddr,
+		Name:               gost.ServiceName(rule.RuleID),
+		Listen:             net.JoinHostPort(r.cfg.ListenHost, strconv.Itoa(rule.PublicPort)),
+		Protocol:           gost.Protocol(rule.Protocol),
+		Target:             rule.TargetAddr,
+		BandwidthLimiter:   gost.BandwidthName(rule.UserID),
+		BandwidthUnlimited: rule.BandwidthMbps == 0,
 	}
 	if rule.Protocol == string(gost.ProtocolUDP) {
 		spec.UDPKeepalive = r.cfg.UDPKeepalive

@@ -121,32 +121,28 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("POST /logout", s.handleLogout)
 
 	mux.HandleFunc("GET /rules", s.handleRules)
+	mux.HandleFunc("GET /rules/new", s.handleNewChannel)
 	mux.HandleFunc("POST /rules", s.handleCreateRule)
-	mux.HandleFunc("GET /rules/{id}", s.handleRule)
-	mux.HandleFunc("POST /rules/{id}/enable", s.handleEnable)
-	mux.HandleFunc("POST /rules/{id}/pause", s.handlePause)
-	mux.HandleFunc("POST /rules/{id}/delete", s.handleDelete)
-	mux.HandleFunc("POST /rules/{id}/rename", s.handleRename)
-	mux.HandleFunc("POST /rules/{id}/retarget", s.handleRetarget)
-	mux.HandleFunc("POST /requests", s.handleCreateRequest)
+	for _, scope := range []ruleScope{personalRules, adminRules} {
+		rule := scope.path + "/{id}"
+		mux.HandleFunc("GET "+rule, s.handleRule(scope))
+		mux.HandleFunc("GET "+rule+"/target", s.handleEditTarget(scope))
+		mux.HandleFunc("POST "+rule+"/retarget", s.handleRetarget(scope))
+		for _, action := range []string{"enable", "pause", "delete", "rename"} {
+			mux.HandleFunc("POST "+rule+"/"+action, s.handleRuleAction(scope, action))
+		}
+	}
 
 	mux.HandleFunc("GET /admin/accounts", s.handleAdminAccounts)
 	mux.HandleFunc("POST /admin/accounts", s.handleAdminCreateAccount)
 	mux.HandleFunc("POST /admin/accounts/{id}/quotas", s.handleAdminQuotas)
 	mux.HandleFunc("POST /admin/accounts/{id}/enable", s.handleAdminEnableAccount)
 	mux.HandleFunc("POST /admin/accounts/{id}/disable", s.handleAdminDisableAccount)
-	mux.HandleFunc("GET /admin/targets", s.handleAdminTargets)
-	mux.HandleFunc("POST /admin/targets", s.handleAdminCreateTarget)
-	mux.HandleFunc("POST /admin/targets/{id}/enable", s.handleAdminEnableTarget)
-	mux.HandleFunc("POST /admin/targets/{id}/disable", s.handleAdminDisableTarget)
-	mux.HandleFunc("POST /admin/targets/{id}/grant", s.handleAdminGrant)
-	mux.HandleFunc("POST /admin/targets/{id}/revoke", s.handleAdminRevoke)
+	mux.HandleFunc("POST /admin/ports", s.handleAdminPorts)
 	mux.HandleFunc("GET /admin/rules", s.handleAdminRules)
-	mux.HandleFunc("POST /admin/rules/{id}/pause", s.handleAdminPauseRule)
+	mux.HandleFunc("GET /admin/rules/new", s.handleAdminNewChannel)
+	mux.HandleFunc("POST /admin/rules", s.handleAdminCreateChannel)
 	mux.HandleFunc("GET /admin/audit", s.handleAdminAudit)
-	mux.HandleFunc("GET /admin/requests", s.handleAdminRequests)
-	mux.HandleFunc("POST /admin/requests/{id}/approve", s.handleAdminApproveRequest)
-	mux.HandleFunc("POST /admin/requests/{id}/reject", s.handleAdminRejectRequest)
 
 	mux.HandleFunc("GET /static/app.css", s.handleAsset("app.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /static/app.js", s.handleAsset("app.js", "text/javascript; charset=utf-8"))
@@ -547,12 +543,14 @@ func (s *Server) handleAsset(name, contentType string) http.HandlerFunc {
 }
 
 var templateFuncs = template.FuncMap{
-	"card": func(rule ruleRow, csrf string) ruleCard { return ruleCard{Rule: rule, CSRF: csrf} },
+	"card": func(rule ruleRow, csrf string, detail bool) ruleCard {
+		return ruleCard{Rule: rule, CSRF: csrf, Detail: detail}
+	},
 }
 
 var pages = []string{
-	"login", "rules", "rule", "error",
-	"admin_accounts", "admin_targets", "admin_rules", "admin_audit", "admin_requests",
+	"login", "rules", "rule", "channel", "error",
+	"admin_accounts", "admin_rules", "admin_audit",
 }
 
 func parseTemplates() (map[string]*template.Template, error) {
@@ -562,7 +560,7 @@ func parseTemplates() (map[string]*template.Template, error) {
 		// ParseFS files its content under "layout.html" and leaves "layout"
 		// empty.
 		t, err := template.New("layout.html").Funcs(templateFuncs).ParseFS(assets,
-			"templates/layout.html", "templates/rulecard.html", "templates/requests.html", "templates/"+page+".html")
+			"templates/layout.html", "templates/rulecard.html", "templates/"+page+".html")
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", page, err)
 		}

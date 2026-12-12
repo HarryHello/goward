@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"path/filepath"
 	"strconv"
@@ -65,6 +66,12 @@ func newEnv(t *testing.T, o envOpts) *env {
 		PortMax:             o.portMax,
 		AllowPrivateTargets: true,
 		BcryptCost:          4,
+		LookupNetIP: func(_ context.Context, _, host string) ([]netip.Addr, error) {
+			if host == "target.example." {
+				return []netip.Addr{netip.MustParseAddr("192.0.2.91")}, nil
+			}
+			return nil, fmt.Errorf("unexpected test host %q", host)
+		},
 	})
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
@@ -265,8 +272,8 @@ func wantStatus(t *testing.T, rec *httptest.ResponseRecorder, want int, what str
 func TestUnauthenticatedAccess(t *testing.T) {
 	e := newEnv(t, envOpts{})
 	for _, path := range []string{
-		"/", "/rules", "/rules/1",
-		"/admin/accounts", "/admin/targets", "/admin/rules", "/admin/audit", "/admin/requests",
+		"/", "/rules", "/rules/new", "/rules/1", "/rules/1/target",
+		"/admin/accounts", "/admin/rules", "/admin/audit",
 	} {
 		rec := e.get(path, nil)
 		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login" {
@@ -307,7 +314,7 @@ func TestSessionReachesRulesPage(t *testing.T) {
 	}
 
 	body := e.body("/rules", s)
-	for _, want := range []string{"我的转发", "已启用 0 / 1", "已保存 0 / 2", "生存服 · TCP", "基岩服 · UDP"} {
+	for _, want := range []string{"我的转发", "已启用 0 / 1", "已保存 0 / 2", "新建通道", `href="/rules/new"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("friend page lacks %q", want)
 		}
@@ -394,7 +401,7 @@ func TestAdminPagesRefusedToFriend(t *testing.T) {
 	alice := e.mustLogin("alice", alicePass)
 
 	for _, path := range []string{
-		"/admin/accounts", "/admin/targets", "/admin/rules", "/admin/audit", "/admin/requests",
+		"/admin/accounts", "/admin/rules", "/admin/audit",
 	} {
 		wantStatus(t, e.get(path, alice), http.StatusForbidden, "GET "+path+" as a friend")
 	}
@@ -732,17 +739,21 @@ func TestRetargetFlow(t *testing.T) {
 	id := idStr(rule.ID)
 
 	// Paused and confirmed stopped: the change is offered.
-	if body := e.body("/rules", alice); !strings.Contains(body, "/rules/"+id+"/retarget") {
+	if body := e.body("/rules", alice); !strings.Contains(body, "/rules/"+id+"/target") {
 		t.Error("retarget is not offered on a paused, stopped rule")
 	}
 	wantStatus(t, e.post("/rules/"+id+"/retarget",
-		alice.form(url.Values{"target_id": {idStr(e.udp.ID)}}), alice), http.StatusSeeOther, "retarget")
-	if e.waker.n != 1 {
-		t.Errorf("retarget: waker called %d times, want 1", e.waker.n)
+		alice.form(url.Values{"protocol": {"udp"}, "destination": {"target.example:19132"}}), alice),
+		http.StatusSeeOther, "retarget")
+	if e.waker.n != 0 {
+		t.Errorf("a change to a paused rule should not wake the reconciler")
 	}
 	got := e.onlyRule(e.alice)
 	if got.Protocol != "udp" {
 		t.Errorf("protocol = %q, want udp", got.Protocol)
+	}
+	if got.Destination != "target.example:19132" || got.TargetAddr != "192.0.2.91:19132" {
+		t.Fatalf("retarget did not store the requested destination and pinned IP: %+v", got)
 	}
 	if got.PublicPort != rule.PublicPort {
 		t.Errorf("port changed: %d -> %d", rule.PublicPort, got.PublicPort)
@@ -750,14 +761,14 @@ func TestRetargetFlow(t *testing.T) {
 
 	// Enabled: not offered, and refused by the server.
 	wantStatus(t, e.post("/rules/"+id+"/enable", alice.form(nil), alice), http.StatusSeeOther, "enable")
-	if body := e.body("/rules", alice); strings.Contains(body, "/rules/"+id+"/retarget") {
+	if body := e.body("/rules", alice); strings.Contains(body, "/rules/"+id+"/target") {
 		t.Error("retarget is offered while the rule is enabled")
 	}
 	before := e.waker.n
 	rec := e.post("/rules/"+id+"/retarget",
-		alice.form(url.Values{"target_id": {idStr(e.tcp.ID)}}), alice)
+		alice.form(url.Values{"protocol": {"tcp"}, "destination": {"target.example:25565"}}), alice)
 	wantStatus(t, rec, http.StatusConflict, "retarget while enabled")
-	if !strings.Contains(rec.Body.String(), "状态冲突") {
+	if !strings.Contains(rec.Body.String(), "请先暂停通道") {
 		t.Errorf("the page lacks the conflict message: %s", rec.Body.String())
 	}
 	if e.waker.n != before {
@@ -765,46 +776,130 @@ func TestRetargetFlow(t *testing.T) {
 	}
 }
 
-func TestTargetRequest(t *testing.T) {
+func TestSelfServiceChannel(t *testing.T) {
 	e := newEnv(t, envOpts{})
 	alice := e.mustLogin("alice", alicePass)
+	form := url.Values{"destination": {"target.example"}, "protocol": {"tcp"}}
+	bad := e.post("/rules", alice.form(form), alice)
+	wantStatus(t, bad, http.StatusBadRequest, "port is required")
+	if !strings.Contains(bad.Body.String(), msgTargetAddress) || len(e.rules(e.alice)) != 0 {
+		t.Fatal("invalid destination did not return a form error without creating a channel")
+	}
+	form.Set("destination", "target.example:25565")
+	wantStatus(t, e.post("/rules", form, alice), http.StatusForbidden, "self-service needs CSRF")
+	rec := e.post("/rules", alice.form(form), alice)
+	wantStatus(t, rec, http.StatusSeeOther, "start a channel without a prior grant")
+	rule := e.onlyRule(e.alice)
+	if rule.Desired != store.DesiredEnabled || e.waker.n != 1 {
+		t.Fatalf("creation did not schedule activation: rule=%+v, wake calls=%d", rule, e.waker.n)
+	}
+	path := "/rules/" + idStr(rule.ID)
+	if rec.Header().Get("Location") != path {
+		t.Fatalf("creation did not redirect to the assigned entry: %q", rec.Header().Get("Location"))
+	}
+	detail := e.body(path, alice)
+	for _, want := range []string{"target.example:25565", "relay.example:30000"} {
+		if !strings.Contains(detail, want) {
+			t.Errorf("entry page is missing %q", want)
+		}
+	}
+	if strings.Contains(detail, "192.0.2.91") {
+		t.Error("entry page exposed the resolved IP")
+	}
+
+	wantStatus(t, e.post("/rules", alice.form(form), alice), http.StatusConflict, "enabled quota")
+	form.Set("start", "0")
+	wantStatus(t, e.post("/rules", alice.form(form), alice), http.StatusSeeOther, "save a paused channel")
+	wantStatus(t, e.post("/rules", alice.form(form), alice), http.StatusConflict, "saved quota")
+	if got := e.rules(e.alice); len(got) != 2 || got[0].Desired != store.DesiredPaused || e.waker.n != 1 {
+		t.Fatalf("unexpected result after save and quota checks: rules=%+v, wake calls=%d", got, e.waker.n)
+	}
+}
+
+func TestAdministratorPortRangeAndBandwidth(t *testing.T) {
+	e := newEnv(t, envOpts{})
 	admin := e.mustLogin("admin", adminPass)
+	alice := e.mustLogin("alice", alicePass)
+	wantStatus(t, e.createRule(alice, e.tcp, "旧通道"), http.StatusSeeOther, "create legacy rule")
+	ports := url.Values{"port_min": {"34001"}, "port_max": {"34002"}}
+	wantStatus(t, e.post("/admin/ports", alice.form(ports), alice), http.StatusForbidden, "friend cannot update port pool")
+	wantStatus(t, e.post("/admin/ports", ports, admin), http.StatusForbidden, "port range update needs CSRF")
+	wantStatus(t, e.post("/admin/ports", admin.form(ports), admin), http.StatusSeeOther, "admin updates port pool")
 
-	wantStatus(t, e.post("/requests", alice.form(url.Values{
-		"name":     {"朋友的服"},
-		"protocol": {"tcp"},
-		"host":     {"play.example"},
-		"port":     {"25565"},
-		"note":     {"请批准"},
-	}), alice), http.StatusSeeOther, "create request")
-	if e.waker.n != 0 {
-		t.Errorf("recording a request woke the reconciler %d times", e.waker.n)
+	limits := url.Values{
+		"max_enabled": {"1"}, "max_saved": {"3"}, "bandwidth_mbps": {"12"},
+	}
+	path := "/admin/accounts/" + idStr(e.alice.ID) + "/quotas"
+	wantStatus(t, e.post(path, alice.form(limits), alice), http.StatusForbidden, "friend cannot change limits")
+	wantStatus(t, e.post(path, admin.form(limits), admin), http.StatusSeeOther, "admin sets the account rate")
+	if e.waker.n != 1 || !strings.Contains(e.body("/rules", alice), "12 Mbps") {
+		t.Fatal("the new bandwidth was not exposed and scheduled for application")
+	}
+	wantStatus(t, e.post("/rules", alice.form(url.Values{
+		"destination": {"target.example:443"}, "protocol": {"tcp"}, "start": {"0"},
+	}), alice), http.StatusSeeOther, "create in updated pool")
+	rules := e.rules(e.alice)
+	if len(rules) != 2 || rules[0].PublicPort != 34001 || rules[1].PublicPort != 30000 {
+		t.Fatalf("a change in range must apply only to new channels: %+v", rules)
+	}
+}
+
+func TestAdministratorManagesUserChannel(t *testing.T) {
+	e := newEnv(t, envOpts{maxSaved: 1})
+	ctx := context.Background()
+	admin := e.mustLogin("admin", adminPass)
+	alice := e.mustLogin("alice", alicePass)
+	form := url.Values{
+		"user_id": {idStr(e.alice.ID)}, "destination": {"target.example:25565"},
+		"protocol": {"tcp"}, "start": {"0"},
+	}
+	const list = "/admin/rules"
+	wantStatus(t, e.get(list+"/new", alice), http.StatusForbidden, "friend opens admin channel form")
+	wantStatus(t, e.post(list, alice.form(form), alice), http.StatusForbidden, "friend creates as admin")
+	wantStatus(t, e.post(list, form, admin), http.StatusForbidden, "admin create requires CSRF")
+	created := e.post(list, admin.form(form), admin)
+	wantStatus(t, created, http.StatusSeeOther, "admin creates for alice")
+	rule := e.onlyRule(e.alice)
+	path := list + "/" + idStr(rule.ID)
+	if created.Header().Get("Location") != path || rule.Desired != store.DesiredPaused || len(e.rules(e.admin)) != 0 {
+		t.Fatalf("channel was not saved for the selected owner: %+v", rule)
+	}
+	wantStatus(t, e.post(list, admin.form(form), admin), http.StatusConflict, "admin creation uses owner's quota")
+	wantStatus(t, e.get(path, alice), http.StatusForbidden, "friend opens admin channel detail")
+	for _, action := range []string{"enable", "pause", "rename", "retarget", "delete"} {
+		wantStatus(t, e.post(path+"/"+action, alice.form(nil), alice), http.StatusForbidden, "friend uses admin "+action)
 	}
 
-	body := e.body("/rules", alice)
-	if !strings.Contains(body, "朋友的服") || !strings.Contains(body, "待审核") {
-		t.Errorf("the request is not listed as pending: %s", body)
+	wantStatus(t, e.post(path+"/enable", admin.form(nil), admin), http.StatusSeeOther, "admin enables")
+	for _, body := range []string{e.body(list, admin), e.body(path, admin), e.body("/rules", alice)} {
+		if !strings.Contains(body, "data-rule-refresh") || !strings.Contains(body, "data-awaiting-rule>启用中") {
+			t.Fatal("page does not request updates for an enabling channel")
+		}
 	}
-
-	requests, err := e.st.ListTargetRequests(context.Background(),
-		store.Actor{UserID: e.admin.ID, Name: e.admin.Username})
-	if err != nil || len(requests) != 1 {
-		t.Fatalf("ListTargetRequests: %v, %d requests", err, len(requests))
+	observe := func(actual store.ActualState) {
+		t.Helper()
+		ok, err := e.st.RecordActual(ctx, rule.ID, e.version(rule.ID), actual, "")
+		if err != nil || !ok {
+			t.Fatalf("record %s: %t, %v", actual, ok, err)
+		}
 	}
-	wantStatus(t, e.post("/admin/requests/"+idStr(requests[0].ID)+"/approve", admin.form(nil), admin),
-		http.StatusSeeOther, "approve")
-
-	// Approving records a decision; it grants nothing.
-	targets, err := e.st.ListTargetsForUser(context.Background(),
-		store.Actor{UserID: e.alice.ID, Name: e.alice.Username}, e.alice.ID)
-	if err != nil {
-		t.Fatalf("ListTargetsForUser: %v", err)
+	observe(store.ActualListening)
+	if body := e.body(path, admin); !strings.Contains(body, "已监听") || strings.Contains(body, "data-awaiting-rule") {
+		t.Fatal("confirmed channel still requests updates")
 	}
-	if len(targets) != 2 {
-		t.Errorf("alice has %d targets after an approval, want 2", len(targets))
+	wantStatus(t, e.post(path+"/pause", admin.form(nil), admin), http.StatusSeeOther, "admin pauses")
+	observe(store.ActualStopped)
+	form.Set("destination", "target.example:19132")
+	form.Set("protocol", "udp")
+	wantStatus(t, e.get(path+"/target", admin), http.StatusOK, "admin opens target form")
+	wantStatus(t, e.post(path+"/retarget", admin.form(form), admin), http.StatusSeeOther, "admin changes target")
+	wantStatus(t, e.post(path+"/rename", admin.form(url.Values{"name": {"新通道"}}), admin), http.StatusSeeOther, "admin renames")
+	if got := e.onlyRule(e.alice); got.Protocol != "udp" || got.Destination != "target.example:19132" || got.Name != "新通道" || got.PublicPort != rule.PublicPort {
+		t.Fatalf("admin edits were not applied to the owner's existing entry: %+v", got)
 	}
-	if !strings.Contains(e.body("/admin/requests", admin), "已批准") {
-		t.Error("the approved request is not shown as 已批准")
+	wantStatus(t, e.post(path+"/delete", admin.form(nil), admin), http.StatusSeeOther, "admin deletes")
+	if got := e.onlyRule(e.alice); got.Desired != store.DesiredDeleting || e.waker.n != 4 {
+		t.Fatalf("admin deletion was not scheduled: %+v, wake calls=%d", got, e.waker.n)
 	}
 }
 
@@ -828,23 +923,6 @@ func TestAdminCascadeWakesReconciler(t *testing.T) {
 	}
 
 	wantStatus(t, e.post("/rules/"+id+"/enable", alice.form(nil), alice), http.StatusSeeOther, "re-enable")
-
-	before = e.waker.n
-	wantStatus(t, e.post("/admin/targets/"+idStr(e.tcp.ID)+"/revoke",
-		admin.form(url.Values{"user_id": {idStr(e.alice.ID)}}), admin), http.StatusSeeOther, "revoke grant")
-	if e.waker.n != before+1 {
-		t.Errorf("revoke: waker called %d times, want %d", e.waker.n, before+1)
-	}
-	if got := e.onlyRule(e.alice).Desired; got != store.DesiredPaused {
-		t.Errorf("desired = %q after a revoked grant, want paused", got)
-	}
-
-	before = e.waker.n
-	wantStatus(t, e.post("/admin/targets/"+idStr(e.tcp.ID)+"/disable", admin.form(nil), admin),
-		http.StatusSeeOther, "disable target")
-	if e.waker.n != before+1 {
-		t.Errorf("disable target: waker called %d times, want %d", e.waker.n, before+1)
-	}
 
 	before = e.waker.n
 	wantStatus(t, e.post("/admin/accounts/"+idStr(e.alice.ID)+"/disable", admin.form(nil), admin),
@@ -947,15 +1025,8 @@ func TestAdminPagesRender(t *testing.T) {
 	rule := e.onlyRule(e.alice)
 	wantStatus(t, e.post("/rules/"+idStr(rule.ID)+"/enable", alice.form(nil), alice),
 		http.StatusSeeOther, "enable")
-	wantStatus(t, e.post("/requests", alice.form(url.Values{
-		"name":     {"朋友的服"},
-		"protocol": {"tcp"},
-		"host":     {"play.example"},
-		"port":     {"25565"},
-	}), alice), http.StatusSeeOther, "request")
-
 	for _, path := range []string{
-		"/admin/accounts", "/admin/targets", "/admin/rules", "/admin/audit", "/admin/requests",
+		"/admin/accounts", "/admin/rules", "/admin/audit",
 	} {
 		wantStatus(t, e.get(path, admin), http.StatusOK, "admin GET "+path)
 	}
@@ -970,12 +1041,6 @@ func TestAdminPagesRender(t *testing.T) {
 		}
 	}
 
-	targets := e.body("/admin/targets", admin)
-	for _, want := range []string{"生存服", "127.0.0.1:25565", "/grant", "/revoke"} {
-		if !strings.Contains(targets, want) {
-			t.Errorf("the targets page lacks %q: %s", want, targets)
-		}
-	}
 }
 
 func TestStaticAssets(t *testing.T) {

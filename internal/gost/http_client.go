@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -24,7 +25,9 @@ const (
 	// servicesPath is the collection endpoint. There is no /api prefix in
 	// v3.3.3 unless api.pathPrefix is configured; a prefix configured that way is
 	// carried by HTTPConfig.BaseURL instead.
-	servicesPath = "/config/services"
+	servicesPath      = "/config/services"
+	limitersPath      = "/config/limiters"
+	unlimitedMetadata = "goward.bandwidthUnlimited"
 
 	// maxResponseBytes caps how much of a response is read. GOST answers are a
 	// few hundred bytes; anything far larger is a misconfigured peer.
@@ -200,6 +203,61 @@ func (c *HTTPClient) Ping(ctx context.Context) error {
 	return resp.failure(http.MethodGet, servicesPath)
 }
 
+// EnsureBandwidth implements Client. Replacing a limiter resets its token
+// buckets, so leave matching configurations alone on periodic reconciliation.
+func (c *HTTPClient) EnsureBandwidth(ctx context.Context, userID int64, mbps int) error {
+	if userID <= 0 || mbps < 0 {
+		return ErrInvalid
+	}
+	name := BandwidthName(userID)
+	path := limitersPath + "/" + name
+	resp, err := c.call(ctx, http.MethodGet, path, nil)
+	if err != nil {
+		return err
+	}
+	if err := resp.failure(http.MethodGet, path); err != nil {
+		return err
+	}
+	type limiterConfig struct {
+		Name   string   `json:"name"`
+		Limits []string `json:"limits"`
+	}
+	var observed struct {
+		Data json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal(resp.body, &observed); err != nil || len(observed.Data) == 0 {
+		return fmt.Errorf("%w: missing limiter data for %s", ErrUnavailable, name)
+	}
+	var current *struct {
+		limiterConfig
+		Plugin *json.RawMessage `json:"plugin"`
+		HTTP   *json.RawMessage `json:"http"`
+		File   *json.RawMessage `json:"file"`
+		Redis  *json.RawMessage `json:"redis"`
+	}
+	if err := json.Unmarshal(observed.Data, &current); err != nil {
+		return fmt.Errorf("%w: invalid limiter data for %s", ErrUnavailable, name)
+	}
+	bytesPerSecond := int64(mbps) * 125_000
+	want := limiterConfig{
+		Name:   name,
+		Limits: []string{fmt.Sprintf("$ %dB %dB", bytesPerSecond, bytesPerSecond)},
+	}
+	if current != nil && current.Name == want.Name && slices.Equal(current.Limits, want.Limits) &&
+		current.Plugin == nil && current.HTTP == nil && current.File == nil && current.Redis == nil {
+		return nil
+	}
+	method := http.MethodPut
+	if current == nil {
+		method, path = http.MethodPost, limitersPath
+	}
+	resp, err = c.call(ctx, method, path, want)
+	if err != nil {
+		return err
+	}
+	return resp.failure(method, path)
+}
+
 func (c *HTTPClient) servicePath(name string) string {
 	return servicesPath + "/" + url.PathEscape(name)
 }
@@ -329,6 +387,8 @@ type serviceConfigRequest struct {
 	Handler   typeConfig      `json:"handler"`
 	Listener  listenerConfig  `json:"listener"`
 	Forwarder forwarderConfig `json:"forwarder"`
+	Limiter   string          `json:"limiter,omitempty"`
+	Metadata  map[string]any  `json:"metadata,omitempty"`
 }
 
 type typeConfig struct {
@@ -358,6 +418,15 @@ func newServiceConfig(spec ServiceSpec) serviceConfigRequest {
 		Listener:  listenerConfig{Type: string(spec.Protocol)},
 		Forwarder: forwarderConfig{Nodes: []nodeConfig{{Addr: spec.Target}}},
 	}
+	if spec.BandwidthLimiter != "" {
+		cfg.Limiter = spec.BandwidthLimiter
+		cfg.Metadata = map[string]any{
+			"limiter.scope": "service", "limiter.refreshInterval": "1s",
+		}
+		if spec.BandwidthUnlimited {
+			cfg.Metadata[unlimitedMetadata] = true
+		}
+	}
 	if spec.Protocol == ProtocolUDP {
 		metadata := map[string]any{}
 		if spec.UDPKeepalive {
@@ -385,9 +454,11 @@ func durationString(d time.Duration) string {
 
 // serviceObject is the subset of a GOST service object this project reads.
 type serviceObject struct {
-	Name    string `json:"name"`
-	Addr    string `json:"addr"`
-	Handler struct {
+	Name     string                     `json:"name"`
+	Addr     string                     `json:"addr"`
+	Limiter  string                     `json:"limiter"`
+	Metadata map[string]json.RawMessage `json:"metadata"`
+	Handler  struct {
 		Type string `json:"type"`
 	} `json:"handler"`
 	Listener struct {
@@ -410,10 +481,12 @@ func (o serviceObject) state() ServiceState {
 		proto = Protocol(o.Listener.Type)
 	}
 	state := ServiceState{
-		Name:     o.Name,
-		Addr:     o.Addr,
-		Protocol: proto,
-		State:    o.Status.State,
+		Name:               o.Name,
+		Addr:               o.Addr,
+		Protocol:           proto,
+		State:              o.Status.State,
+		BandwidthLimiter:   o.Limiter,
+		BandwidthUnlimited: string(o.Metadata[unlimitedMetadata]) == "true",
 	}
 	if n := len(o.Status.Events); n > 0 {
 		state.LastEvent = o.Status.Events[n-1].Msg

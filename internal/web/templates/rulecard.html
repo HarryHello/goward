@@ -1,27 +1,33 @@
 {{define "rule-head"}}
 <div class="route route-head">
-  <span>协议</span><span>转发名称</span><span>入口地址</span><span></span><span>转发目标</span><span>状态</span><span>操作</span>
+  <span>协议</span><span>通道名称</span><span>入口地址</span><span></span><span>目标地址</span><span>状态</span><span>操作</span>
 </div>
+{{end}}
+
+{{define "rule-status"}}
+<span class="status {{.Status.Class}}"{{if .Updating}} data-awaiting-rule{{end}}>{{.Status.Label}}</span>
 {{end}}
 
 {{define "rulecard"}}
 <article class="route" aria-labelledby="rule-{{.Rule.ID}}">
   <span class="protocol {{.Rule.Protocol}}">{{.Rule.Protocol}}</span>
-  <h3 id="rule-{{.Rule.ID}}"><a href="/rules/{{.Rule.ID}}">{{.Rule.Name}}</a></h3>
+  <h3 id="rule-{{.Rule.ID}}"><a href="{{.Rule.URL}}">{{.Rule.Name}}</a></h3>
   {{template "endpoint" .Rule.Entry}}
   <span class="connector" aria-hidden="true"></span>
-  <div class="destination">{{.Rule.TargetName}}<small>可达性{{.Rule.Reachability}}</small></div>
-  <div class="state"><span class="status {{.Rule.Status.Class}}">{{.Rule.Status.Label}}</span></div>
+  <div class="destination">{{if .Rule.Destination}}<code>{{.Rule.Destination}}</code>{{else}}{{.Rule.TargetName}}{{end}}<small>可达性{{.Rule.Reachability}}</small></div>
+  <div class="state">{{template "rule-status" .Rule}}</div>
   <div class="actions">
     {{if .Rule.CanEnable}}
-    <form method="post" action="/rules/{{.Rule.ID}}/enable">
+    <form method="post" action="{{.Rule.URL}}/enable">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      {{if .Detail}}<input type="hidden" name="return_to" value="detail">{{end}}
       <button class="small start" type="submit">{{template "icon" "play"}}启用</button>
     </form>
     {{end}}
     {{if .Rule.CanPause}}
-    <form method="post" action="/rules/{{.Rule.ID}}/pause">
+    <form method="post" action="{{.Rule.URL}}/pause">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      {{if .Detail}}<input type="hidden" name="return_to" value="detail">{{end}}
       <button class="small" type="submit">{{template "icon" "pause"}}暂停</button>
     </form>
     {{end}}
@@ -38,27 +44,19 @@
   {{template "close"}}
   <h2 id="manage-title-{{.Rule.ID}}">管理转发</h2>
   <p class="dialog-caption"><span class="protocol {{.Rule.Protocol}}">{{.Rule.Protocol}}</span> <code>{{.Rule.Entry}}</code></p>
-  <form class="form" method="post" action="/rules/{{.Rule.ID}}/rename">
+  <form class="form" method="post" action="{{.Rule.URL}}/rename">
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    {{if .Detail}}<input type="hidden" name="return_to" value="detail">{{end}}
     <label>转发名称<input type="text" name="name" maxlength="64" required value="{{.Rule.Name}}"></label>
     <button type="submit" class="primary">保存名称</button>
   </form>
   {{if .Rule.CanRetarget}}
-  <form class="form" method="post" action="/rules/{{.Rule.ID}}/retarget">
-    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-    <label>更换目标
-      <select name="target_id" required>
-        {{range .Rule.RetargetOptions}}<option value="{{.ID}}">{{.Label}}</option>{{end}}
-      </select>
-    </label>
-    <p class="hint">协议随新目标变化，入口端口不变。更换后需要重新启用。</p>
-    <button type="submit">更换目标</button>
-  </form>
+  <p class="hint"><a class="button" href="{{.Rule.URL}}/target">更换目标</a></p>
   {{else if .Rule.CanPause}}
   <p class="hint">如需更换目标，请先暂停转发并等待监听停止。</p>
   {{end}}
   {{if .Rule.CanDelete}}
-  <form method="post" action="/rules/{{.Rule.ID}}/delete" data-confirm="确定删除「{{.Rule.Name}}」吗？确认移除监听后端口才会释放。">
+  <form method="post" action="{{.Rule.URL}}/delete" data-confirm="确定删除「{{.Rule.Name}}」吗？确认移除监听后端口才会释放。">
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
     <button type="submit" class="danger">{{template "icon" "trash"}}删除转发</button>
   </form>

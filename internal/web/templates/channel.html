@@ -1,0 +1,54 @@
+{{define "content"}}
+<a class="back" href="{{.BackPath}}">{{template "icon" "back"}}{{if .RuleID}}返回通道{{else if eq .Nav "allrules"}}返回全部通道{{else}}返回我的转发{{end}}</a>
+<section class="panel channel-form" aria-labelledby="channel-title">
+  <h1 id="channel-title">{{.Title}}</h1>
+  {{if .RuleID}}
+  <p class="hint">更换目标后，入口 <code>{{.Entry}}</code> 保持不变。保存后可重新启用。</p>
+  {{else}}
+  <p class="hint">填写目标地址和协议，系统会分配一个可复制的入口地址。</p>
+  {{end}}
+  <form class="form" method="post" action="{{.FormPath}}">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    {{$assignOwner := and (eq .Nav "allrules") (not .RuleID)}}
+    {{if $assignOwner}}
+    <label>所属账号
+      <select name="user_id" required>
+        <option value="">选择已启用的账号</option>
+        {{range .Accounts}}{{if .Enabled}}<option value="{{.ID}}"{{if eq .ID $.SelectedOwner}} selected{{end}}>{{.Username}}</option>{{end}}{{end}}
+      </select>
+      <span class="hint">通道数和带宽按所选账号的额度计算。</span>
+    </label>
+    {{end}}
+    <label>目标地址
+      <input type="text" name="destination" required maxlength="261" placeholder="target.com:25565" value="{{.Input.Destination}}" autocapitalize="none" spellcheck="false" aria-describedby="destination-hint">
+      <span class="hint" id="destination-hint">填写域名或 IP 和端口。IPv6 请写成 [地址]:端口。</span>
+    </label>
+    <label>协议
+      <select name="protocol">
+        <option value="tcp">TCP</option>
+        <option value="udp"{{if eq .Input.Protocol "udp"}} selected{{end}}>UDP</option>
+      </select>
+    </label>
+    {{if .RuleID}}
+    <div class="actions"><button type="submit" class="primary">保存目标</button></div>
+    {{else}}
+    <label>通道名称
+      <input type="text" name="name" maxlength="64" placeholder="选填，默认使用目标地址" value="{{.Input.Name}}">
+    </label>
+    {{if and (not $assignOwner) (ge .Usage.Saved .User.MaxSaved)}}
+    <p class="hint">已达到通道总数上限。删除一条通道后可再创建。</p>
+    {{else if and (not $assignOwner) (ge .Usage.Enabled .User.MaxEnabled)}}
+    <p class="hint">启用额度已用完，可以先保存通道。</p>
+    {{end}}
+    <div class="actions">
+      {{if or $assignOwner (lt .Usage.Enabled .User.MaxEnabled)}}
+      <button type="submit" name="start" value="1" class="primary">创建并启用</button>
+      <button type="submit" name="start" value="0">仅保存</button>
+      {{else}}
+      <button type="submit" name="start" value="0" class="primary">仅保存</button>
+      {{end}}
+    </div>
+    {{end}}
+  </form>
+</section>
+{{end}}

@@ -14,16 +14,19 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-const userCols = `id, username, role, enabled, max_enabled, max_saved, created_at, updated_at`
+const userCols = `id, username, role, enabled, max_enabled, max_saved, bandwidth_mbps, created_at, updated_at`
 
-func scanUser(sc scanner) (User, error) {
+const MaxBandwidthMbps = 100_000
+
+func scanUser(sc scanner, extra ...any) (User, error) {
 	var (
 		u               User
 		role            string
 		enabled         int
 		created, update int64
 	)
-	if err := sc.Scan(&u.ID, &u.Username, &role, &enabled, &u.MaxEnabled, &u.MaxSaved, &created, &update); err != nil {
+	fields := []any{&u.ID, &u.Username, &role, &enabled, &u.MaxEnabled, &u.MaxSaved, &u.BandwidthMbps, &created, &update}
+	if err := sc.Scan(append(fields, extra...)...); err != nil {
 		return User{}, err
 	}
 	u.Role = Role(role)
@@ -43,23 +46,12 @@ func getUser(ctx context.Context, tx *sql.Tx, id int64) (User, error) {
 }
 
 func getUserByName(ctx context.Context, tx *sql.Tx, username string) (User, string, error) {
-	var (
-		u      User
-		role   string
-		en     int
-		hash   string
-		c, upd int64
-	)
-	row := tx.QueryRowContext(ctx,
-		`SELECT id, username, role, enabled, max_enabled, max_saved, created_at, updated_at, password_hash FROM users WHERE username = ?`,
-		username)
-	if err := row.Scan(&u.ID, &u.Username, &role, &en, &u.MaxEnabled, &u.MaxSaved, &c, &upd, &hash); err != nil {
+	var hash string
+	row := tx.QueryRowContext(ctx, `SELECT `+userCols+`, password_hash FROM users WHERE username = ?`, username)
+	u, err := scanUser(row, &hash)
+	if err != nil {
 		return User{}, "", wrapNotFound(err, "user "+username)
 	}
-	u.Role = Role(role)
-	u.Enabled = en != 0
-	u.CreatedAt = unix(c)
-	u.UpdatedAt = unix(upd)
 	return u, hash, nil
 }
 
@@ -74,8 +66,8 @@ func validateUsername(name string) error {
 }
 
 func (s *Store) hashPassword(password string) (string, error) {
-	if len(password) < 8 {
-		return "", fmt.Errorf("%w: password must be at least 8 characters", ErrValidation)
+	if len(password) < 8 || len(password) > 72 {
+		return "", fmt.Errorf("%w: password must be 8-72 bytes", ErrValidation)
 	}
 	h, err := bcrypt.GenerateFromPassword([]byte(password), s.cfg.BcryptCost)
 	if err != nil {
@@ -153,8 +145,8 @@ func (s *Store) CreateUser(ctx context.Context, actor Actor, nu NewUser) (User, 
 	if nu.Role != RoleAdmin && nu.Role != RoleFriend {
 		return User{}, fmt.Errorf("%w: unknown role %q", ErrValidation, nu.Role)
 	}
-	if nu.MaxEnabled < 0 || nu.MaxSaved < 0 {
-		return User{}, fmt.Errorf("%w: quotas must not be negative", ErrValidation)
+	if nu.MaxEnabled < 0 || nu.MaxSaved < 0 || nu.BandwidthMbps < 0 || nu.BandwidthMbps > MaxBandwidthMbps {
+		return User{}, fmt.Errorf("%w: invalid account limits", ErrValidation)
 	}
 	hash, err := s.hashPassword(nu.Password)
 	if err != nil {
@@ -167,9 +159,9 @@ func (s *Store) CreateUser(ctx context.Context, actor Actor, nu NewUser) (User, 
 		}
 		now := s.nowUnix()
 		res, err := tx.ExecContext(ctx,
-			`INSERT INTO users (username, password_hash, role, enabled, max_enabled, max_saved, created_at, updated_at)
-			 VALUES (?, ?, ?, 1, ?, ?, ?, ?)`,
-			nu.Username, hash, string(nu.Role), nu.MaxEnabled, nu.MaxSaved, now, now)
+			`INSERT INTO users (username, password_hash, role, enabled, max_enabled, max_saved, bandwidth_mbps, created_at, updated_at)
+			 VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?)`,
+			nu.Username, hash, string(nu.Role), nu.MaxEnabled, nu.MaxSaved, nu.BandwidthMbps, now, now)
 		if err != nil {
 			if strings.Contains(err.Error(), "UNIQUE") {
 				return fmt.Errorf("%w: username %q already exists", ErrConflict, nu.Username)
@@ -187,7 +179,8 @@ func (s *Store) CreateUser(ctx context.Context, actor Actor, nu NewUser) (User, 
 		return s.insertAudit(ctx, tx, AuditEvent{
 			At: s.nowTime(), ActorID: actor.UserID, ActorName: actor.Name,
 			Action: "user.create", Result: "ok", SnapshotName: nu.Username,
-			Detail: fmt.Sprintf("role=%s max_enabled=%d max_saved=%d", nu.Role, nu.MaxEnabled, nu.MaxSaved),
+			Detail: fmt.Sprintf("role=%s max_enabled=%d max_saved=%d bandwidth_mbps=%d",
+				nu.Role, nu.MaxEnabled, nu.MaxSaved, nu.BandwidthMbps),
 		})
 	})
 	if err != nil {
@@ -323,6 +316,18 @@ func (s *Store) SetUserEnabled(ctx context.Context, actor Actor, userID int64, e
 // SetUserQuotas changes the enabled and saved limits. Lowering a limit below
 // current usage is refused: the caller must pause or delete rules first.
 func (s *Store) SetUserQuotas(ctx context.Context, actor Actor, userID int64, maxEnabled, maxSaved int) error {
+	return s.setUserLimits(ctx, actor, userID, maxEnabled, maxSaved, nil)
+}
+
+// SetUserLimits changes the account's rule counts and shared bandwidth limit.
+func (s *Store) SetUserLimits(ctx context.Context, actor Actor, userID int64, maxEnabled, maxSaved, bandwidthMbps int) error {
+	if bandwidthMbps < 0 || bandwidthMbps > MaxBandwidthMbps {
+		return fmt.Errorf("%w: invalid bandwidth limit", ErrValidation)
+	}
+	return s.setUserLimits(ctx, actor, userID, maxEnabled, maxSaved, &bandwidthMbps)
+}
+
+func (s *Store) setUserLimits(ctx context.Context, actor Actor, userID int64, maxEnabled, maxSaved int, bandwidthMbps *int) error {
 	if maxEnabled < 0 || maxSaved < 0 {
 		return fmt.Errorf("%w: quotas must not be negative", ErrValidation)
 	}
@@ -346,16 +351,27 @@ func (s *Store) SetUserQuotas(ctx context.Context, actor Actor, userID int64, ma
 			return fmt.Errorf("%w: saved limit %d is below current usage %d; delete rules first",
 				ErrQuota, maxSaved, usage.Saved)
 		}
+		bandwidth := u.BandwidthMbps
+		if bandwidthMbps != nil {
+			bandwidth = *bandwidthMbps
+		}
 		now := s.nowUnix()
 		if _, err := tx.ExecContext(ctx,
-			`UPDATE users SET max_enabled = ?, max_saved = ?, updated_at = ? WHERE id = ?`,
-			maxEnabled, maxSaved, now, userID); err != nil {
+			`UPDATE users SET max_enabled = ?, max_saved = ?, bandwidth_mbps = ?, updated_at = ? WHERE id = ?`,
+			maxEnabled, maxSaved, bandwidth, now, userID); err != nil {
 			return err
+		}
+		if bandwidth != u.BandwidthMbps {
+			if _, err := tx.ExecContext(ctx,
+				`UPDATE rules SET version = version + 1, updated_at = ? WHERE user_id = ?`,
+				now, userID); err != nil {
+				return err
+			}
 		}
 		return s.insertAudit(ctx, tx, AuditEvent{
 			At: s.nowTime(), ActorID: actor.UserID, ActorName: actor.Name,
 			Action: "user.quotas", Result: "ok", SnapshotName: u.Username,
-			Detail: fmt.Sprintf("max_enabled=%d max_saved=%d", maxEnabled, maxSaved),
+			Detail: fmt.Sprintf("max_enabled=%d max_saved=%d bandwidth_mbps=%d", maxEnabled, maxSaved, bandwidth),
 		})
 	})
 }

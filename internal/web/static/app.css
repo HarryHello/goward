@@ -18,30 +18,30 @@
   --scene: url("/static/relay-day.webp");
   --sky: #1267d1;
   --horizon: #1c8df0;
+  --scrim: rgb(6 20 47 / 42%);
   --shadow: 0 2px 4px rgb(26 51 94 / 3%), 0 8px 26px rgb(28 55 100 / 3%);
   --floating: 0 18px 60px rgb(13 38 77 / 18%), 0 4px 12px rgb(13 38 77 / 7%);
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --canvas: #0b1221;
-  --surface: #141f34;
-  --subtle: #19263d;
-  --text: #f1f6ff;
-  --body: #d3dff2;
-  --muted: #9aadc7;
-  --placeholder: #90a2bd;
-  --line: #283850;
-  --edge: #354862;
+  --canvas: #141414;
+  --surface: #1e1e1e;
+  --subtle: #252525;
+  --text: #f4f4f4;
+  --body: #d9d9d9;
+  --muted: #adadad;
+  --placeholder: #a0a0a0;
+  --line: #303030;
+  --edge: #454545;
   --accent: #7fbaff;
-  --wash: #1b3658;
+  --wash: #2b2b2b;
   --ok: #58dbac;
   --warn: #ffc867;
   --bad: #ff8b96;
   --udp: #63d9de;
-  --scene: url("/static/relay-night.webp");
-  --sky: #09275b;
-  --horizon: #0b3b7c;
+  --scene: none;
+  --scrim: rgb(0 0 0 / 60%);
   --shadow: 0 6px 18px rgb(0 0 0 / 8%);
   --floating: 0 18px 60px rgb(0 0 0 / 30%);
 }
@@ -155,6 +155,7 @@ input:focus, select:focus {
   border-color: #3687f7;
   box-shadow: 0 0 0 3px rgb(56 138 255 / 14%);
 }
+
 .field { display: flex; position: relative; align-items: center; width: 100%; }
 .field input { padding-left: 42px; }
 .field > .icon { position: absolute; left: 14px; color: var(--muted); pointer-events: none; }
@@ -212,6 +213,8 @@ input[type="text"] + .reveal .icon:first-child,
   z-index: -1;
   background: var(--scene) center / cover no-repeat;
 }
+[data-theme="dark"] .guest { background: var(--canvas); }
+[data-theme="dark"] :is(.guest, .overview)::before { display: none; }
 .guest .theme {
   position: absolute;
   top: 28px;
@@ -241,7 +244,7 @@ input[type="text"] + .reveal .icon:first-child,
   backdrop-filter: blur(22px);
   box-shadow: var(--floating);
 }
-[data-theme="dark"] :is(.login, .error-page) { border-color: rgb(181 214 255 / 18%); }
+[data-theme="dark"] :is(.login, .error-page) { border-color: var(--line); background: var(--surface); }
 .login .brand { display: flex; justify-content: center; font-size: 36px; gap: 10px; }
 .tagline {
   margin: 7px 0 32px;
@@ -350,6 +353,7 @@ nav a[aria-current]::after {
   background: var(--scene) right 23% / 100% 145% no-repeat;
   mask-image: linear-gradient(to right, transparent 8%, black 45%);
 }
+[data-theme="dark"] .overview { background: var(--surface); color: var(--text); border: 1px solid var(--line); }
 .overview h1 { color: inherit; font-size: 28px; }
 .quotas { display: flex; gap: 36px; margin-top: 30px; }
 .quotas > div { width: 172px; }
@@ -373,7 +377,7 @@ progress::-moz-progress-bar { border-radius: 4px; background: #fff; }
 .toolbar, .toolbar :is(h1, h2), .back { display: flex; align-items: center; gap: 10px; }
 .toolbar { margin-bottom: 17px; }
 .toolbar > :is(.actions, .button, .search) { margin-left: auto; }
-.toolbar > .search + .button { margin-left: 4px; }
+.toolbar > .search:not([hidden]) + .button { margin-left: 4px; }
 .back { width: fit-content; margin-bottom: 25px; color: var(--muted); }
 .count {
   display: inline-grid;
@@ -420,6 +424,7 @@ progress::-moz-progress-bar { border-radius: 4px; background: #fff; }
 .route-head > :last-child, tr > :last-child { text-align: right; }
 .route > *, td > * { min-width: 0; }
 .route .actions, td .actions { gap: 8px; justify-content: flex-end; }
+.rule-table .actions { flex-wrap: wrap; }
 .route .notice { grid-column: 1 / -1; margin: 14px 0 0; }
 .route .manage { border: 1px solid var(--line); min-height: 34px; width: 34px; border-radius: 8px; }
 .protocol {
@@ -503,13 +508,13 @@ dialog {
   overflow: auto;
   overscroll-behavior: contain;
 }
-dialog::backdrop { background: rgb(6 20 47 / 42%); backdrop-filter: blur(4px); }
+dialog::backdrop { background: var(--scrim); backdrop-filter: blur(4px); }
 dialog:target:not([open]) {
   display: block;
   inset: 0;
   z-index: 4;
   margin: auto;
-  box-shadow: 0 0 0 100vmax rgb(6 20 47 / 45%);
+  box-shadow: 0 0 0 100vmax var(--scrim);
 }
 dialog .close { position: absolute; top: 22px; right: 21px; }
 dialog .close .icon { width: 21px; height: 21px; }
@@ -645,7 +650,7 @@ dialog > form > button { width: 100%; min-height: 44px; }
   .toolbar h1 { font-size: 22px; }
   .toolbar h2 { font-size: 18px; }
   .toolbar > .search { order: 1; width: 100%; }
-  .toolbar > .search + .button { margin-left: auto; }
+  .toolbar > .search:not([hidden]) + .button { margin-left: auto; }
   .toolbar > .actions { gap: 8px; }
   .toolbar .button { padding-inline: 12px; font-size: 13px; }
   .intro { font-size: 13px; margin: 0 0 14px; }
@@ -658,7 +663,6 @@ dialog > form > button { width: 100%; min-height: 44px; }
 
 @media (max-width: 550px) {
   nav a { font-size: 13px; height: 48px; }
-  nav a span { display: none; }
   .guest .theme { top: 18px; right: 18px; width: 38px; min-height: 38px; }
   .guest::before { background-position: 81% center; }
   .welcome { padding-block: 70px; }
@@ -680,7 +684,7 @@ dialog > form > button { width: 100%; min-height: 44px; }
     background-size: auto 56%;
     mask-image: linear-gradient(black 42%, transparent 56%);
   }
-  .welcome {
+  :root:not([data-theme="dark"]) .welcome {
     align-items: start;
     padding-top: clamp(200px, 40svh, 100svh - 470px);
     padding-bottom: 24px;
@@ -692,4 +696,52 @@ dialog > form > button { width: 100%; min-height: 44px; }
   .login { padding: 25px 32px; }
   .login .form { gap: 14px; }
   .tagline { margin-bottom: 20px; }
+}
+
+.overview-bandwidth {
+  font-size: 13px;
+  margin-top: 14px;
+}
+
+.channel-form {
+  max-width: 530px;
+  padding: clamp(20px, 4vw, 36px);
+}
+
+.channel-form > .hint {
+  margin: 8px 0 22px;
+}
+
+.channel-form .hint {
+  font-weight: 400;
+}
+
+.channel-form .actions {
+  flex-wrap: wrap;
+}
+
+.settings-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
+  margin-bottom: 18px;
+  color: var(--muted);
+}
+
+.route-detail .endpoint code {
+  font-size: 14px;
+}
+
+@media (max-width: 820px) {
+  .route-detail .endpoint {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 3px 8px;
+  }
+
+  .route-detail .endpoint::before {
+    grid-column: 1 / -1;
+    margin: 0;
+  }
 }

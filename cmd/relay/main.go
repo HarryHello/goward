@@ -60,6 +60,7 @@ func openStore(ctx context.Context, rt *config.Runtime) (*store.Store, error) {
 		PortMax:             rt.PortMax,
 		AllowPrivateTargets: rt.AllowPrivateTargets,
 		SelfIPs:             rt.SelfIPs,
+		PublicHost:          rt.PublicHost,
 	})
 }
 

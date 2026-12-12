@@ -99,38 +99,6 @@ func (s *Server) handleRules(w http.ResponseWriter, r *http.Request) {
 	s.render(w, "rules", http.StatusOK, page)
 }
 
-// handleRule shows one rule. The store refuses a rule of another account, so
-// this read is authorised on the server like every mutation.
-func (s *Server) handleRule(w http.ResponseWriter, r *http.Request) {
-	sess, ok := s.requireUser(w, r)
-	if !ok {
-		return
-	}
-	id, ok := s.pathID(w, r)
-	if !ok {
-		return
-	}
-	ctx := r.Context()
-	actor := actorOf(sess)
-	view, err := s.st.GetRuleView(ctx, actor, id)
-	if err != nil {
-		status, msg := storeMessage(err)
-		s.renderError(w, r, status, msg)
-		return
-	}
-	targets, err := s.st.ListTargetsForUser(ctx, actor, sess.User.ID)
-	if err != nil {
-		s.internalError(w, r, err)
-		return
-	}
-	page := rulePage{
-		base: s.base(r, view.Name),
-		Rule: s.ruleRow(view, targetOptions(targets, view.TargetID)),
-	}
-	page.Nav = "rules"
-	s.render(w, "rule", http.StatusOK, page)
-}
-
 func (s *Server) handleCreateRule(w http.ResponseWriter, r *http.Request) {
 	sess, ok := s.requireUser(w, r)
 	if !ok {
@@ -139,104 +107,28 @@ func (s *Server) handleCreateRule(w http.ResponseWriter, r *http.Request) {
 	if !s.checkCSRF(w, r, sess) {
 		return
 	}
-	targetID, ok := formID(r, "target_id")
-	if !ok {
-		s.renderError(w, r, http.StatusBadRequest, msgValidation)
-		return
-	}
-	// A new rule is recorded paused and holds a port; nothing should be
-	// listening yet, so the reconciler is not woken.
-	if _, err := s.st.CreateRule(r.Context(), actorOf(sess), sess.User.ID, targetID, r.PostFormValue("name")); err != nil {
-		s.failRules(w, r, sess, err)
-		return
-	}
-	http.Redirect(w, r, "/rules", http.StatusSeeOther)
-}
-
-// ruleAction runs one mutation on a rule and returns to the friend page. The
-// store re-checks ownership, quota and state inside its own transaction.
-func (s *Server) ruleAction(w http.ResponseWriter, r *http.Request, mutate func(store.Actor, int64) error) {
-	sess, ok := s.requireUser(w, r)
-	if !ok {
-		return
-	}
-	if !s.checkCSRF(w, r, sess) {
-		return
-	}
-	id, ok := s.pathID(w, r)
-	if !ok {
-		return
-	}
-	if err := mutate(actorOf(sess), id); err != nil {
-		s.failRules(w, r, sess, err)
-		return
-	}
-	s.wake()
-	http.Redirect(w, r, "/rules", http.StatusSeeOther)
-}
-
-func (s *Server) handleEnable(w http.ResponseWriter, r *http.Request) {
-	s.ruleAction(w, r, func(actor store.Actor, id int64) error {
-		return s.st.EnableRule(r.Context(), actor, id)
-	})
-}
-
-func (s *Server) handlePause(w http.ResponseWriter, r *http.Request) {
-	s.ruleAction(w, r, func(actor store.Actor, id int64) error {
-		return s.st.PauseRule(r.Context(), actor, id)
-	})
-}
-
-func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
-	s.ruleAction(w, r, func(actor store.Actor, id int64) error {
-		return s.st.DeleteRule(r.Context(), actor, id)
-	})
-}
-
-func (s *Server) handleRename(w http.ResponseWriter, r *http.Request) {
-	s.ruleAction(w, r, func(actor store.Actor, id int64) error {
-		return s.st.RenameRule(r.Context(), actor, id, r.PostFormValue("name"))
-	})
-}
-
-// handleRetarget repoints a rule at another approved target. The store only
-// accepts it while the rule is paused and confirmed stopped, which is the
-// 「暂停 → 修改 → 用原端口重新启用」 flow; the page offers the form only then.
-func (s *Server) handleRetarget(w http.ResponseWriter, r *http.Request) {
-	s.ruleAction(w, r, func(actor store.Actor, id int64) error {
+	if r.PostForm.Has("target_id") && !r.PostForm.Has("destination") {
+		// A form opened before the upgrade may still submit an approved target.
 		targetID, ok := formID(r, "target_id")
 		if !ok {
-			return store.ErrValidation
+			s.renderError(w, r, http.StatusBadRequest, msgValidation)
+			return
 		}
-		return s.st.ChangeRuleTarget(r.Context(), actor, id, targetID)
-	})
-}
-
-// handleCreateRequest only stores what the friend asked for. Nothing is
-// resolved, probed or connected, and no rule intent changes.
-func (s *Server) handleCreateRequest(w http.ResponseWriter, r *http.Request) {
-	sess, ok := s.requireUser(w, r)
-	if !ok {
+		if _, err := s.st.CreateRule(r.Context(), actorOf(sess), sess.User.ID, targetID, r.PostFormValue("name")); err != nil {
+			s.failRules(w, r, sess, err)
+			return
+		}
+		http.Redirect(w, r, "/rules", http.StatusSeeOther)
 		return
 	}
-	if !s.checkCSRF(w, r, sess) {
+	input := channelInput(r)
+	rule, err := s.st.CreateChannel(r.Context(), actorOf(sess), input)
+	if err != nil {
+		s.renderNewChannel(w, r, sess, input, err)
 		return
 	}
-	port, ok := formPort(r, "port")
-	if !ok {
-		s.renderError(w, r, http.StatusBadRequest, msgValidation)
-		return
+	if input.Start {
+		s.wake()
 	}
-	request := store.NewTargetRequest{
-		Name:     r.PostFormValue("name"),
-		Protocol: r.PostFormValue("protocol"),
-		Host:     r.PostFormValue("host"),
-		Port:     port,
-		Note:     r.PostFormValue("note"),
-	}
-	if _, err := s.st.CreateTargetRequest(r.Context(), actorOf(sess), sess.User.ID, request); err != nil {
-		s.failRules(w, r, sess, err)
-		return
-	}
-	http.Redirect(w, r, "/rules", http.StatusSeeOther)
+	http.Redirect(w, r, personalRules.rulePath(rule.ID), http.StatusSeeOther)
 }

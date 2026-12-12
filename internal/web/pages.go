@@ -1,7 +1,6 @@
 package web
 
 import (
-	"fmt"
 	"net"
 	"net/http"
 	"strconv"
@@ -22,91 +21,72 @@ type base struct {
 	Notice     string
 	NoticeKind string
 	Error      string
+	RefreshURL string
 }
 
 type rulesPage struct {
 	base
-	Usage    store.Usage
-	Rules    []ruleRow
-	Targets  []targetOption
-	Requests []requestRow
+	Usage store.Usage
+	Rules []ruleRow
 }
 
 type rulePage struct {
 	base
-	Rule ruleRow
+	Rule     ruleRow
+	ListPath string
+}
+
+type channelPage struct {
+	base
+	Input         store.NewChannel
+	Usage         store.Usage
+	RuleID        int64
+	Entry         string
+	BackPath      string
+	FormPath      string
+	Accounts      []store.User
+	SelectedOwner int64
 }
 
 // ruleCard is what the shared card partial is rendered with.
 type ruleCard struct {
-	Rule ruleRow
-	CSRF string
+	Rule   ruleRow
+	CSRF   string
+	Detail bool
 }
 
 // ruleRow is one rule as the pages show it. Entry is the address a player
-// connects to; the internal identifiers and the target address stay out of it.
+// connects to, and Destination is only shown for self-service rules.
 type ruleRow struct {
-	ID              int64
-	Name            string
-	Owner           string
-	Protocol        string
-	Entry           string
-	TargetName      string
-	Status          statusView
-	LastError       string
-	Reachability    string
-	CanEnable       bool
-	CanPause        bool
-	CanDelete       bool
-	CanRename       bool
-	CanRetarget     bool
-	RetargetOptions []targetOption
-}
-
-type targetOption struct {
-	ID    int64
-	Label string
-}
-
-type requestRow struct {
-	ID          int64
-	Name        string
-	Username    string
-	Protocol    string
-	Host        string
-	Port        int
-	Note        string
-	Status      store.RequestStatus
-	StatusLabel string
-	CreatedAt   string
+	ID           int64
+	URL          string
+	Name         string
+	Owner        string
+	Protocol     string
+	Entry        string
+	TargetName   string
+	Status       statusView
+	LastError    string
+	Reachability string
+	CanEnable    bool
+	CanPause     bool
+	CanDelete    bool
+	CanRename    bool
+	CanRetarget  bool
+	Destination  string
+	Updating     bool
 }
 
 type accountsPage struct {
 	base
-	Accounts []accountRow
+	Accounts  []accountRow
+	PortRange store.PortRange
 }
 
 type accountRow struct {
 	User      store.User
 	RoleLabel string
 	Usage     store.Usage
-	Granted   []string
-}
-
-type targetsPage struct {
-	base
-	Targets  []targetRow
-	Accounts []accountOption
-}
-
-type targetRow struct {
-	Target   store.Target
-	Protocol string
-}
-
-type accountOption struct {
-	ID       int64
-	Username string
 }
 
 type allRulesPage struct {
@@ -132,49 +112,42 @@ type auditRow struct {
 	Detail   string
 }
 
-type requestsPage struct {
-	base
-	Requests []requestRow
-}
-
 // entry is the copyable address a player connects to.
 func (s *Server) entry(port int) string {
 	return net.JoinHostPort(s.cfg.PublicHost, strconv.Itoa(port))
 }
 
-// ruleRow turns a stored rule into what a page shows. The retarget options
-// are only attached when the rule may actually be repointed: paused and
-// confirmed stopped.
-func (s *Server) ruleRow(v store.RuleView, options []targetOption) ruleRow {
-	retargetable := v.Desired == store.DesiredPaused &&
-		v.Actual == store.ActualStopped &&
-		len(options) > 0
-	row := ruleRow{
+func (s *Server) ruleRow(v store.RuleView, scope ruleScope) ruleRow {
+	status := statusOf(v.Rule)
+	return ruleRow{
 		ID:           v.ID,
+		URL:          scope.rulePath(v.ID),
 		Name:         v.Name,
 		Owner:        v.Username,
 		Protocol:     strings.ToUpper(v.Protocol),
 		Entry:        s.entry(v.PublicPort),
 		TargetName:   v.TargetName,
-		Status:       statusOf(v.Rule),
+		Destination:  v.Destination,
+		Status:       status,
 		LastError:    v.LastError,
 		Reachability: unverifiedReach,
 		CanEnable:    v.Desired == store.DesiredPaused,
 		CanPause:     v.Desired == store.DesiredEnabled,
 		CanDelete:    v.Desired != store.DesiredDeleting,
 		CanRename:    v.Desired != store.DesiredDeleting,
-		CanRetarget:  retargetable,
+		CanRetarget:  canChangeTarget(v),
+		Updating:     status.Class == "pending" || status.Class == "bad",
 	}
-	if retargetable {
-		row.RetargetOptions = options
-	}
-	return row
 }
 
-func (s *Server) ruleRows(views []store.RuleView, options func(store.RuleView) []targetOption) []ruleRow {
+func canChangeTarget(v store.RuleView) bool {
+	return v.Desired == store.DesiredPaused && v.Actual == store.ActualStopped
+}
+
+func (s *Server) ruleRows(views []store.RuleView, scope ruleScope) []ruleRow {
 	rows := make([]ruleRow, 0, len(views))
 	for _, v := range views {
-		rows = append(rows, s.ruleRow(v, options(v)))
+		rows = append(rows, s.ruleRow(v, scope))
 	}
 	return rows
 }
@@ -191,23 +164,13 @@ func (s *Server) buildRulesPage(r *http.Request, sess *store.Session) (rulesPage
 	if err != nil {
 		return rulesPage{}, err
 	}
-	targets, err := s.st.ListTargetsForUser(ctx, actor, sess.User.ID)
-	if err != nil {
-		return rulesPage{}, err
-	}
-	requests, err := s.st.ListTargetRequestsForUser(ctx, actor, sess.User.ID)
-	if err != nil {
-		return rulesPage{}, err
-	}
-
 	page := rulesPage{
-		base:     s.base(r, "我的转发"),
-		Usage:    usage,
-		Rules:    s.ruleRows(views, func(v store.RuleView) []targetOption { return targetOptions(targets, v.TargetID) }),
-		Targets:  targetOptions(targets, 0),
-		Requests: requestRows(requests),
+		base:  s.base(r, "我的转发"),
+		Usage: usage,
+		Rules: s.ruleRows(views, personalRules),
 	}
 	page.Nav = "rules"
+	page.RefreshURL = personalRules.path
 	return page, nil
 }
 
@@ -226,53 +189,6 @@ func (s *Server) failRules(w http.ResponseWriter, r *http.Request, sess *store.S
 	page.Notice = msg
 	page.NoticeKind = "error"
 	s.render(w, "rules", status, page)
-}
-
-func targetOptions(targets []store.Target, exclude int64) []targetOption {
-	out := make([]targetOption, 0, len(targets))
-	for _, t := range targets {
-		if t.ID == exclude {
-			continue
-		}
-		out = append(out, targetOption{ID: t.ID, Label: targetLabel(t)})
-	}
-	return out
-}
-
-func targetLabel(t store.Target) string {
-	return fmt.Sprintf("%s · %s", t.Name, strings.ToUpper(t.Protocol))
-}
-
-func requestRows(requests []store.TargetRequest) []requestRow {
-	out := make([]requestRow, 0, len(requests))
-	for _, rq := range requests {
-		out = append(out, requestRow{
-			ID:          rq.ID,
-			Name:        rq.Name,
-			Username:    rq.Username,
-			Protocol:    strings.ToUpper(rq.Protocol),
-			Host:        rq.Host,
-			Port:        rq.Port,
-			Note:        rq.Note,
-			Status:      rq.Status,
-			StatusLabel: requestStatusLabel(rq.Status),
-			CreatedAt:   formatTime(rq.CreatedAt),
-		})
-	}
-	return out
-}
-
-func requestStatusLabel(status store.RequestStatus) string {
-	switch status {
-	case store.RequestPending:
-		return "待审核"
-	case store.RequestApproved:
-		return "已批准"
-	case store.RequestRejected:
-		return "已拒绝"
-	default:
-		return "未知"
-	}
 }
 
 func roleLabel(role store.Role) string {

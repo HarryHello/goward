@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net"
+	"strconv"
 	"strings"
 )
 
@@ -54,7 +56,7 @@ func (s *Store) authorizeRule(ctx context.Context, tx *sql.Tx, actor Actor, rule
 
 // requireRuleUsable checks that the rule may be brought up right now: the
 // owner and the target must both be enabled and the grant must still exist.
-func requireRuleUsable(ctx context.Context, tx *sql.Tx, r Rule) error {
+func (s *Store) requireRuleUsable(ctx context.Context, tx *sql.Tx, r Rule) error {
 	owner, err := getUser(ctx, tx, r.UserID)
 	if err != nil {
 		return err
@@ -68,6 +70,12 @@ func requireRuleUsable(ctx context.Context, tx *sql.Tx, r Rule) error {
 	}
 	if !t.Enabled {
 		return fmt.Errorf("%w: target is disabled", ErrForbidden)
+	}
+	if t.OwnerID != 0 {
+		if t.OwnerID != owner.ID {
+			return ErrForbidden
+		}
+		return s.validateChannelIP(t.IP)
 	}
 	ok, err := hasGrant(ctx, tx, r.UserID, r.TargetID)
 	if err != nil {
@@ -99,12 +107,16 @@ func (s *Store) allocatePort(ctx context.Context, tx *sql.Tx) (int, error) {
 	}
 	rows.Close()
 
-	for p := s.cfg.PortMin; p <= s.cfg.PortMax; p++ {
+	portRange, err := readPortRange(ctx, tx)
+	if err != nil {
+		return 0, err
+	}
+	for p := portRange.Min; p <= portRange.Max; p++ {
 		if !used[p] {
 			return p, nil
 		}
 	}
-	return 0, fmt.Errorf("%w: no free port in %d-%d", ErrPortPoolExhausted, s.cfg.PortMin, s.cfg.PortMax)
+	return 0, fmt.Errorf("%w: no free port in %d-%d", ErrPortPoolExhausted, portRange.Min, portRange.Max)
 }
 
 // CreateRule reserves a public port and records a paused rule. Nothing is
@@ -132,7 +144,7 @@ func (s *Store) CreateRule(ctx context.Context, actor Actor, userID, targetID in
 		if err != nil {
 			return err
 		}
-		if !t.Enabled {
+		if !t.Enabled || t.OwnerID != 0 {
 			return fmt.Errorf("%w: target is disabled", ErrForbidden)
 		}
 		granted, err := hasGrant(ctx, tx, userID, targetID)
@@ -142,46 +154,61 @@ func (s *Store) CreateRule(ctx context.Context, actor Actor, userID, targetID in
 		if !granted {
 			return fmt.Errorf("%w: target is not granted to this account", ErrForbidden)
 		}
-		usage, err := usageFor(ctx, tx, userID)
-		if err != nil {
-			return err
-		}
-		if usage.Saved >= owner.MaxSaved {
-			return fmt.Errorf("%w: saved limit %d reached", ErrQuota, owner.MaxSaved)
-		}
-		port, err := s.allocatePort(ctx, tx)
-		if err != nil {
-			return err
-		}
-		now := s.nowUnix()
-		res, err := tx.ExecContext(ctx,
-			`INSERT INTO rules (user_id, target_id, name, public_port, desired_state, actual_state, version, last_error, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, 1, '', ?, ?)`,
-			userID, targetID, name, port, string(DesiredPaused), string(ActualStopped), now, now)
-		if err != nil {
-			if strings.Contains(err.Error(), "UNIQUE") {
-				return fmt.Errorf("%w: port %d was taken concurrently", ErrConflict, port)
-			}
-			return err
-		}
-		id, err := res.LastInsertId()
-		if err != nil {
-			return err
-		}
-		out, err = getRule(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		return s.insertAudit(ctx, tx, AuditEvent{
-			At: s.nowTime(), ActorID: actor.UserID, ActorName: actor.Name,
-			Action: "rule.create", RuleID: id, TargetID: targetID, Result: "ok",
-			SnapshotName: name, SnapshotProtocol: t.Protocol, SnapshotPort: port,
-		})
+		out, err = s.insertRule(ctx, tx, actor, owner, t, name, false)
+		return err
 	})
 	if err != nil {
 		return Rule{}, err
 	}
 	return out, nil
+}
+
+func (s *Store) insertRule(ctx context.Context, tx *sql.Tx, actor Actor, owner User, target Target, name string, start bool) (Rule, error) {
+	usage, err := usageFor(ctx, tx, owner.ID)
+	if err != nil {
+		return Rule{}, err
+	}
+	if usage.Saved >= owner.MaxSaved {
+		return Rule{}, fmt.Errorf("%w: saved limit %d reached", ErrQuota, owner.MaxSaved)
+	}
+	desired := DesiredPaused
+	if start {
+		if usage.Enabled >= owner.MaxEnabled {
+			return Rule{}, ErrEnabledQuota
+		}
+		desired = DesiredEnabled
+	}
+	port, err := s.allocatePort(ctx, tx)
+	if err != nil {
+		return Rule{}, err
+	}
+	now := s.nowUnix()
+	res, err := tx.ExecContext(ctx,
+		`INSERT INTO rules (user_id, target_id, name, public_port, desired_state, actual_state, version, last_error, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, 1, '', ?, ?)`,
+		owner.ID, target.ID, name, port, desired, ActualStopped, now, now)
+	if err != nil {
+		return Rule{}, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return Rule{}, err
+	}
+	detail := ""
+	if target.OwnerID != 0 {
+		detail = "target=" + target.DisplayAddr() + " state=" + string(desired)
+		if actor.UserID != owner.ID {
+			detail += " user_id=" + strconv.FormatInt(owner.ID, 10)
+		}
+	}
+	if err := s.insertAudit(ctx, tx, AuditEvent{
+		ActorID: actor.UserID, ActorName: actor.Name, Action: "rule.create",
+		RuleID: id, TargetID: target.ID, Result: "ok", SnapshotName: name,
+		SnapshotProtocol: target.Protocol, SnapshotPort: port, Detail: detail,
+	}); err != nil {
+		return Rule{}, err
+	}
+	return getRule(ctx, tx, id)
 }
 
 // EnableRule records the intent to listen. Quota, authorisation and port
@@ -199,7 +226,7 @@ func (s *Store) EnableRule(ctx context.Context, actor Actor, ruleID int64) error
 		if r.Desired == DesiredEnabled {
 			return fmt.Errorf("%w: rule is already enabled", ErrConflict)
 		}
-		if err := requireRuleUsable(ctx, tx, r); err != nil {
+		if err := s.requireRuleUsable(ctx, tx, r); err != nil {
 			return err
 		}
 		owner, err := getUser(ctx, tx, r.UserID)
@@ -212,7 +239,7 @@ func (s *Store) EnableRule(ctx context.Context, actor Actor, ruleID int64) error
 				return err
 			}
 			if usage.Enabled >= owner.MaxEnabled {
-				return fmt.Errorf("%w: enabled limit %d reached", ErrQuota, owner.MaxEnabled)
+				return ErrEnabledQuota
 			}
 		}
 		now := s.nowUnix()
@@ -334,7 +361,7 @@ func (s *Store) ChangeRuleTarget(ctx context.Context, actor Actor, ruleID, targe
 		if err != nil {
 			return err
 		}
-		if !t.Enabled {
+		if !t.Enabled || t.OwnerID != 0 {
 			return fmt.Errorf("%w: target is disabled", ErrForbidden)
 		}
 		granted, err := hasGrant(ctx, tx, r.UserID, targetID)
@@ -348,6 +375,9 @@ func (s *Store) ChangeRuleTarget(ctx context.Context, actor Actor, ruleID, targe
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE rules SET target_id = ?, version = version + 1, updated_at = ? WHERE id = ?`,
 			targetID, now, ruleID); err != nil {
+			return err
+		}
+		if err := deleteUnusedChannelTarget(ctx, tx, r.TargetID); err != nil {
 			return err
 		}
 		return s.insertAudit(ctx, tx, AuditEvent{
@@ -405,6 +435,9 @@ func (s *Store) HardDeleteRule(ctx context.Context, ruleID, version int64) (bool
 		if n == 0 {
 			return nil
 		}
+		if err := deleteUnusedChannelTarget(ctx, tx, r.TargetID); err != nil {
+			return err
+		}
 		deleted = true
 		return s.insertAudit(ctx, tx, AuditEvent{
 			At: s.nowTime(), ActorID: SystemActor.UserID, ActorName: SystemActor.Name,
@@ -422,7 +455,7 @@ func (s *Store) HardDeleteRule(ctx context.Context, ruleID, version int64) (bool
 const ruleViewSelect = `
 	SELECT r.id, r.user_id, r.target_id, r.name, r.public_port, r.desired_state, r.actual_state,
 	       r.version, r.last_error, r.created_at, r.updated_at,
-	       u.username, t.name, t.protocol, t.ip, t.port
+	       u.username, t.name, t.protocol, t.ip, t.port, t.host
 	FROM rules r
 	JOIN users u ON u.id = r.user_id
 	JOIN targets t ON t.id = r.target_id`
@@ -432,19 +465,22 @@ func scanRuleView(sc scanner) (RuleView, error) {
 		v               RuleView
 		desired, actual string
 		created, update int64
-		ip              string
+		ip, host        string
 		targetPort      int
 	)
 	if err := sc.Scan(&v.ID, &v.UserID, &v.TargetID, &v.Name, &v.PublicPort,
 		&desired, &actual, &v.Version, &v.LastError, &created, &update,
-		&v.Username, &v.TargetName, &v.Protocol, &ip, &targetPort); err != nil {
+		&v.Username, &v.TargetName, &v.Protocol, &ip, &targetPort, &host); err != nil {
 		return RuleView{}, err
 	}
 	v.Desired = DesiredState(desired)
 	v.Actual = ActualState(actual)
 	v.CreatedAt = unix(created)
 	v.UpdatedAt = unix(update)
-	v.TargetAddr = fmt.Sprintf("%s:%d", ip, targetPort)
+	v.TargetAddr = net.JoinHostPort(ip, strconv.Itoa(targetPort))
+	if host != "" {
+		v.Destination = net.JoinHostPort(host, strconv.Itoa(targetPort))
+	}
 	return v, nil
 }
 
@@ -531,10 +567,11 @@ func (s *Store) GetRuleView(ctx context.Context, actor Actor, ruleID int64) (Rul
 func (s *Store) ListRulesForConvergence(ctx context.Context) ([]RuleSpec, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT r.id, r.version, r.desired_state, r.actual_state, r.last_error, r.public_port,
-		       t.protocol, t.ip, t.port,
-		       (u.enabled = 1 AND t.enabled = 1 AND EXISTS (
-		            SELECT 1 FROM target_grants g
-		            WHERE g.user_id = r.user_id AND g.target_id = r.target_id)) AS authorized
+		       u.id, u.bandwidth_mbps, t.protocol, t.ip, t.port, t.owner_user_id,
+		       (u.enabled = 1 AND t.enabled = 1 AND (
+		            t.owner_user_id = r.user_id OR (t.owner_user_id = 0 AND EXISTS (
+		                SELECT 1 FROM target_grants g
+		                WHERE g.user_id = r.user_id AND g.target_id = r.target_id)))) AS authorized
 		FROM rules r
 		JOIN users u ON u.id = r.user_id
 		JOIN targets t ON t.id = r.target_id
@@ -552,15 +589,16 @@ func (s *Store) ListRulesForConvergence(ctx context.Context) ([]RuleSpec, error)
 			ip              string
 			targetPort      int
 			authorized      int
+			targetOwner     int64
 		)
 		if err := rows.Scan(&spec.RuleID, &spec.Version, &desired, &actual, &spec.LastError, &spec.PublicPort,
-			&spec.Protocol, &ip, &targetPort, &authorized); err != nil {
+			&spec.UserID, &spec.BandwidthMbps, &spec.Protocol, &ip, &targetPort, &targetOwner, &authorized); err != nil {
 			return nil, err
 		}
 		spec.Desired = DesiredState(desired)
 		spec.Actual = ActualState(actual)
-		spec.TargetAddr = fmt.Sprintf("%s:%d", ip, targetPort)
-		spec.Authorized = authorized != 0
+		spec.TargetAddr = net.JoinHostPort(ip, strconv.Itoa(targetPort))
+		spec.Authorized = authorized != 0 && (targetOwner == 0 || s.validateChannelIP(ip) == nil)
 		out = append(out, spec)
 	}
 	return out, rows.Err()

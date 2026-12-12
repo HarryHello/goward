@@ -153,6 +153,14 @@ func (f *Fake) Ping(ctx context.Context) error {
 	return f.failure(OpPing)
 }
 
+// EnsureBandwidth implements Client. The fake has no data plane to limit.
+func (f *Fake) EnsureBandwidth(ctx context.Context, userID int64, mbps int) error {
+	if userID <= 0 || mbps < 0 {
+		return ErrInvalid
+	}
+	return ctxDone(ctx)
+}
+
 // Services returns the spec of every service that currently exists, sorted by
 // name.
 func (f *Fake) Services() []ServiceSpec {
@@ -379,11 +387,13 @@ type fakeService struct {
 
 func (s fakeService) snapshot(name string) ServiceState {
 	state := ServiceState{
-		Name:      name,
-		Addr:      s.spec.Listen,
-		Protocol:  s.spec.Protocol,
-		State:     s.state,
-		LastEvent: s.event,
+		Name:               name,
+		Addr:               s.spec.Listen,
+		Protocol:           s.spec.Protocol,
+		State:              s.state,
+		LastEvent:          s.event,
+		BandwidthLimiter:   s.spec.BandwidthLimiter,
+		BandwidthUnlimited: s.spec.BandwidthUnlimited,
 	}
 	state.Listening = state.State == stateReady && strings.Contains(s.event, listeningMessage)
 	return state

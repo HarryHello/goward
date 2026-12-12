@@ -55,23 +55,88 @@
   }
 
   function enableSearch(input) {
-    const table = document.querySelector("table");
-    const rows = Array.from(table.tBodies[0].rows);
     const empty = document.createElement("p");
     empty.className = "empty";
     empty.textContent = "没有匹配的记录，请尝试其他关键词。";
-    table.after(empty);
-    input.closest("label").hidden = false;
+    const label = input.closest("label");
 
     function filter() {
+      const table = document.querySelector("table");
+      label.hidden = !table;
+      if (!table) return;
+      const rows = Array.from(table.tBodies[0].rows);
       const query = input.value.trim().toLowerCase();
       for (const row of rows) {
         row.hidden = !row.textContent.toLowerCase().includes(query);
       }
+      if (empty.previousElementSibling !== table) table.after(empty);
       empty.hidden = rows.some(row => !row.hidden);
     }
     input.addEventListener("input", filter);
-    filter();
+    return filter;
+  }
+
+  function watchRules(main, afterUpdate) {
+    const fragments = Array.from(main.querySelectorAll("[data-rule-fragment]"), node => ({
+      node, html: node.innerHTML,
+    }));
+    const dialogOpen = () => main.querySelector("dialog[open], dialog:target");
+    let timer;
+    let fetching = false;
+
+    function schedule(delay) {
+      clearTimeout(timer);
+      if (document.hidden || fetching || !main.querySelector("[data-awaiting-rule]")) return;
+      const transitioning = main.querySelector(".pending[data-awaiting-rule]");
+      timer = setTimeout(update, delay ?? (transitioning ? 1000 : 5000));
+    }
+
+    async function update() {
+      if (document.hidden || dialogOpen()) {
+        schedule();
+        return;
+      }
+      let retryDelay;
+      fetching = true;
+      try {
+        const response = await fetch(main.dataset.ruleRefresh, {
+          cache: "no-store", signal: AbortSignal.timeout?.(6000),
+        });
+        if (response.redirected) {
+          window.location.replace(response.url);
+          return;
+        }
+        const fallback = main.querySelector("[data-rule-fallback]");
+        if (response.status === 404 && fallback) {
+          window.location.replace(fallback.href);
+          return;
+        }
+        if (!response.ok) {
+          retryDelay = 5000;
+          return;
+        }
+
+        const page = new DOMParser().parseFromString(await response.text(), "text/html");
+        if (document.hidden || dialogOpen()) return;
+        let changed = false;
+        for (const fragment of fragments) {
+          const next = page.getElementById(fragment.node.id);
+          if (!next?.hasAttribute("data-rule-fragment") || next.innerHTML === fragment.html) continue;
+          fragment.html = next.innerHTML;
+          fragment.node.replaceChildren(...next.childNodes);
+          changed = true;
+        }
+        if (changed) afterUpdate();
+      } catch {
+        retryDelay = 5000;
+      } finally {
+        fetching = false;
+        schedule(retryDelay);
+      }
+    }
+
+    document.addEventListener("visibilitychange", () => schedule(0));
+    schedule();
   }
 
   document.addEventListener("DOMContentLoaded", () => {
@@ -98,13 +163,15 @@
       });
     });
 
-    document.querySelectorAll("[data-copy]").forEach(button => {
-      button.hidden = false;
-      button.addEventListener("click", () => copy(button));
-    });
-
     const search = document.querySelector('input[type="search"]');
-    if (search) enableSearch(search);
+    const filter = search ? enableSearch(search) : undefined;
+    function refreshControls() {
+      document.querySelectorAll("[data-copy][hidden]").forEach(button => { button.hidden = false; });
+      filter?.();
+    }
+    const main = document.querySelector("[data-rule-refresh]");
+    if (main) watchRules(main, refreshControls);
+    refreshControls();
 
     const profile = document.querySelector(".profile");
     if (profile) {
@@ -122,6 +189,12 @@
 
   // Fragment links also open the forms via :target without scripting.
   document.addEventListener("click", event => {
+    const copyButton = event.target.closest("[data-copy]");
+    if (copyButton) {
+      copy(copyButton);
+      return;
+    }
+
     const trigger = event.target.closest('a[aria-haspopup="dialog"]');
     if (trigger) {
       const dialog = document.getElementById(trigger.hash.slice(1));

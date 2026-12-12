@@ -1,11 +1,17 @@
 {{define "content"}}
-<a href="/rules" class="back">{{template "icon" "back"}}返回我的转发</a>
+<a href="{{.ListPath}}" class="back" data-rule-fallback>{{template "icon" "back"}}{{if eq .Nav "allrules"}}返回全部通道{{else}}返回我的转发{{end}}</a>
 <div class="toolbar">
-  <h1>转发详情</h1>
-  <a class="icon-button refresh" href="/rules/{{.Rule.ID}}" aria-label="刷新状态" title="刷新状态">{{template "icon" "refresh"}}</a>
+  <h1>通道详情</h1>
+  <a class="icon-button refresh" href="{{.Rule.URL}}" aria-label="刷新状态" title="刷新状态">{{template "icon" "refresh"}}</a>
 </div>
-<div class="panel">
-  {{template "rule-head"}}
-  {{template "rulecard" (card .Rule .CSRF)}}
+{{if eq .Nav "allrules"}}<p class="intro">所属账号 <strong>{{.Rule.Owner}}</strong></p>{{end}}
+<div id="rule-list" data-rule-fragment>
+  <div class="panel route-detail">
+    {{template "rule-head"}}
+    {{template "rulecard" (card .Rule .CSRF true)}}
+  </div>
+  {{if and .Rule.CanPause (eq .Rule.Status.Class "pending")}}
+  <p class="hint">状态更新为「已监听」后即可使用入口。</p>
+  {{end}}
 </div>
 {{end}}
