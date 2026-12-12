@@ -32,3 +32,13 @@ go.work.sum
 # Editor/IDE
 # .idea/
 # .vscode/
+
+# Local tooling: GOST binary, API probe scripts, fetched reference sources
+/.tools/
+
+# Go build caches created inside the repo by sandboxed runs
+/.gocache*/
+/.gotmp*/
+
+# Local build output
+/relay
