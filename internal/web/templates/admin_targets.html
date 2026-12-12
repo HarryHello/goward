@@ -1,0 +1,61 @@
+{{define "content"}}
+<h1>可转发目标</h1>
+
+<section class="card">
+  <h2>新增目标</h2>
+  <form class="form grid" method="post" action="/admin/targets">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <label>名称 <input type="text" name="name" maxlength="64" required placeholder="例如：生存服"></label>
+    <label>协议
+      <select name="protocol"><option value="tcp">TCP</option><option value="udp">UDP</option></select>
+    </label>
+    <label>固定 IP <input type="text" name="ip" required placeholder="203.0.113.10"></label>
+    <label>端口 <input type="number" name="port" min="1" max="65535" required></label>
+    <label>备注 <input type="text" name="note" maxlength="255"></label>
+    <p class="hint">只接受核定后的固定公网 IP，不接受域名；私网、回环、链路本地地址和本机地址会被拒绝。变更 IP 请新增目标再撤销旧的。</p>
+    <button type="submit">创建</button>
+  </form>
+</section>
+
+{{if .Targets}}
+{{range .Targets}}
+<article class="card">
+  <div class="head">
+    <h2>{{.Target.Name}}</h2>
+    <span class="status {{if .Target.Enabled}}ok{{else}}bad{{end}}">{{if .Target.Enabled}}已启用{{else}}已停用{{end}}</span>
+  </div>
+  <dl class="facts">
+    <div><dt>协议</dt><dd>{{.Protocol}}</dd></div>
+    <div><dt>地址</dt><dd><code>{{.Target.Addr}}</code></dd></div>
+    {{if .Target.Note}}<div><dt>备注</dt><dd>{{.Target.Note}}</dd></div>{{end}}
+  </dl>
+  <form class="form inline" method="post" action="/admin/targets/{{.Target.ID}}/{{if .Target.Enabled}}disable{{else}}enable{{end}}">
+    <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+    <button type="submit">{{if .Target.Enabled}}停用目标{{else}}启用目标{{end}}</button>
+  </form>
+  <h3>授权</h3>
+  <p class="hint">停用目标或撤销授权会立即把受影响的规则排队停用。</p>
+  <form class="form inline" method="post" action="/admin/targets/{{.Target.ID}}/grant">
+    <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+    <label>账号
+      <select name="user_id" required>
+        {{range $.Accounts}}<option value="{{.ID}}">{{.Username}}</option>{{end}}
+      </select>
+    </label>
+    <button type="submit">授权</button>
+  </form>
+  <form class="form inline" method="post" action="/admin/targets/{{.Target.ID}}/revoke">
+    <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+    <label>账号
+      <select name="user_id" required>
+        {{range $.Accounts}}<option value="{{.ID}}">{{.Username}}</option>{{end}}
+      </select>
+    </label>
+    <button type="submit" class="danger">撤销授权</button>
+  </form>
+</article>
+{{end}}
+{{else}}
+<p class="card empty">还没有目标。</p>
+{{end}}
+{{end}}

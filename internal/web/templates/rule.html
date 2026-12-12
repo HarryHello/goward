@@ -1,0 +1,5 @@
+{{define "content"}}
+<h1>{{.Rule.Name}}</h1>
+{{template "rulecard" (card .Rule .CSRF)}}
+<p><a href="/rules">返回我的转发</a></p>
+{{end}}

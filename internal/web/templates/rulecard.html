@@ -1,0 +1,60 @@
+{{define "rulecard"}}
+<article class="card rule">
+  <div class="head">
+    <h2>{{.Rule.Name}}</h2>
+    <span class="status {{.Rule.Status.Class}}">{{.Rule.Status.Label}}</span>
+  </div>
+  <dl class="facts">
+    <div><dt>协议</dt><dd>{{.Rule.Protocol}}</dd></div>
+    <div><dt>入口</dt><dd><code class="entry">{{.Rule.Entry}}</code><button type="button" class="copy" data-copy="{{.Rule.Entry}}">复制</button></dd></div>
+    <div><dt>目标</dt><dd>{{.Rule.TargetName}}</dd></div>
+    <div><dt>目标可达性</dt><dd>{{.Rule.Reachability}}</dd></div>
+  </dl>
+  {{if .Rule.LastError}}<p class="lasterror">最后错误：{{.Rule.LastError}}</p>{{end}}
+  <div class="actions">
+    {{if .Rule.CanEnable}}
+    <form method="post" action="/rules/{{.Rule.ID}}/enable">
+      <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <button type="submit">启用</button>
+    </form>
+    {{end}}
+    {{if .Rule.CanPause}}
+    <form method="post" action="/rules/{{.Rule.ID}}/pause">
+      <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <button type="submit">暂停</button>
+    </form>
+    {{end}}
+    {{if .Rule.CanDelete}}
+    <form method="post" action="/rules/{{.Rule.ID}}/delete" data-confirm="确定删除这条转发？确认移除监听后端口才会释放。">
+      <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <button type="submit" class="danger">删除</button>
+    </form>
+    {{end}}
+  </div>
+  {{if .Rule.CanRename}}
+  <details class="more">
+    <summary>改名</summary>
+    <form class="form" method="post" action="/rules/{{.Rule.ID}}/rename">
+      <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <label>新名称 <input type="text" name="name" maxlength="64" required value="{{.Rule.Name}}"></label>
+      <button type="submit">保存</button>
+    </form>
+  </details>
+  {{end}}
+  {{if .Rule.CanRetarget}}
+  <details class="more">
+    <summary>更换目标</summary>
+    <form class="form" method="post" action="/rules/{{.Rule.ID}}/retarget">
+      <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <label>新目标
+        <select name="target_id" required>
+          {{range .Rule.RetargetOptions}}<option value="{{.ID}}">{{.Label}}</option>{{end}}
+        </select>
+      </label>
+      <p class="hint">协议随新目标变化，入口端口不变。更换后需要重新启用。</p>
+      <button type="submit">更换</button>
+    </form>
+  </details>
+  {{end}}
+</article>
+{{end}}

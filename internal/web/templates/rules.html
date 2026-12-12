@@ -1,0 +1,68 @@
+{{define "content"}}
+<h1>我的转发</h1>
+
+<section class="usage">
+  <span class="pill">已启用 {{.Usage.Enabled}} / {{.User.MaxEnabled}}</span>
+  <span class="pill">已保存 {{.Usage.Saved}} / {{.User.MaxSaved}}</span>
+</section>
+
+{{if .Rules}}
+{{range .Rules}}
+{{template "rulecard" (card . $.CSRF)}}
+{{end}}
+{{else}}
+<p class="card empty">还没有转发规则。</p>
+{{end}}
+
+<section class="card">
+  <h2>新建转发</h2>
+  {{if .Targets}}
+  <form class="form grid" method="post" action="/rules">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <label>名称
+      <input type="text" name="name" maxlength="64" required placeholder="例如：生存服">
+    </label>
+    <label>目标
+      <select name="target_id" required>
+        {{range .Targets}}<option value="{{.ID}}">{{.Label}}</option>{{end}}
+      </select>
+    </label>
+    <p class="hint">协议由所选目标决定。新建的转发默认暂停，启用后才会开始监听。</p>
+    <button type="submit">创建</button>
+  </form>
+  {{else}}
+  <p class="hint">还没有被授权的目标。可以在下方申请，管理员批准并授权后即可选择。</p>
+  {{end}}
+</section>
+
+<section class="card">
+  <h2>申请新目标</h2>
+  <form class="form grid" method="post" action="/requests">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <label>名称 <input type="text" name="name" maxlength="64" required placeholder="例如：朋友的生存服"></label>
+    <label>协议
+      <select name="protocol"><option value="tcp">TCP</option><option value="udp">UDP</option></select>
+    </label>
+    <label>主机或 IP <input type="text" name="host" maxlength="255" required placeholder="域名或 IP 都可以"></label>
+    <label>端口 <input type="number" name="port" min="1" max="65535" required></label>
+    <label>备注 <input type="text" name="note" maxlength="255"></label>
+    <p class="hint">申请只保存待审信息，不会连接或探测这个地址。批准后由管理员核定固定 IP 并授权。</p>
+    <button type="submit">提交申请</button>
+  </form>
+  {{if .Requests}}
+  <div class="tablewrap">
+    <table class="table">
+      <thead><tr><th>名称</th><th>协议</th><th>主机</th><th>端口</th><th>备注</th><th>状态</th><th>时间</th></tr></thead>
+      <tbody>
+      {{range .Requests}}
+      <tr>
+        <td>{{.Name}}</td><td>{{.Protocol}}</td><td>{{.Host}}</td><td>{{.Port}}</td>
+        <td>{{.Note}}</td><td>{{.StatusLabel}}</td><td>{{.CreatedAt}}</td>
+      </tr>
+      {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{end}}
+</section>
+{{end}}

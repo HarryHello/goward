@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} · 转发管理</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="/rules">转发管理</a>
+    {{if .User.ID}}
+    <nav class="nav">
+      <a href="/rules"{{if eq .Nav "rules"}} class="on"{{end}}>我的转发</a>
+      {{if .IsAdmin}}
+      <a href="/admin/accounts"{{if eq .Nav "accounts"}} class="on"{{end}}>账号</a>
+      <a href="/admin/targets"{{if eq .Nav "targets"}} class="on"{{end}}>目标</a>
+      <a href="/admin/rules"{{if eq .Nav "allrules"}} class="on"{{end}}>全部规则</a>
+      <a href="/admin/requests"{{if eq .Nav "requests"}} class="on"{{end}}>申请</a>
+      <a href="/admin/audit"{{if eq .Nav "audit"}} class="on"{{end}}>审计</a>
+      {{end}}
+    </nav>
+    <form class="logout" method="post" action="/logout">
+      <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <span class="who">{{.User.Username}}</span>
+      <button type="submit">退出</button>
+    </form>
+    {{end}}
+  </div>
+</header>
+<main class="wrap">
+  {{if .Notice}}<p class="notice {{.NoticeKind}}">{{.Notice}}</p>{{end}}
+  {{template "content" .}}
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>

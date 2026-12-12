@@ -1,0 +1,34 @@
+{{define "content"}}
+<h1>全部规则</h1>
+{{if .Rules}}
+<div class="tablewrap">
+  <table class="table">
+    <thead><tr><th>账号</th><th>名称</th><th>协议</th><th>入口</th><th>目标</th><th>状态</th><th>目标可达性</th><th>最后错误</th><th>操作</th></tr></thead>
+    <tbody>
+    {{range .Rules}}
+    <tr>
+      <td>{{.Owner}}</td>
+      <td>{{.Name}}</td>
+      <td>{{.Protocol}}</td>
+      <td><code class="entry">{{.Entry}}</code></td>
+      <td>{{.TargetName}}</td>
+      <td><span class="status {{.Status.Class}}">{{.Status.Label}}</span></td>
+      <td>{{.Reachability}}</td>
+      <td>{{if .LastError}}{{.LastError}}{{else}}—{{end}}</td>
+      <td>
+        {{if .CanPause}}
+        <form method="post" action="/admin/rules/{{.ID}}/pause">
+          <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+          <button type="submit">暂停</button>
+        </form>
+        {{else}}—{{end}}
+      </td>
+    </tr>
+    {{end}}
+    </tbody>
+  </table>
+</div>
+{{else}}
+<p class="card empty">还没有任何规则。</p>
+{{end}}
+{{end}}

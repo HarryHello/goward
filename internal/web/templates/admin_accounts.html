@@ -1,0 +1,41 @@
+{{define "content"}}
+<h1>账号</h1>
+
+<section class="card">
+  <h2>新建账号</h2>
+  <form class="form grid" method="post" action="/admin/accounts">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <label>用户名 <input type="text" name="username" maxlength="64" required></label>
+    <label>密码 <input type="password" name="password" minlength="8" required autocomplete="new-password"></label>
+    <label>角色
+      <select name="role"><option value="friend">好友</option><option value="admin">管理员</option></select>
+    </label>
+    <label>启用上限 <input type="number" name="max_enabled" min="0" value="1" required></label>
+    <label>保存上限 <input type="number" name="max_saved" min="0" value="2" required></label>
+    <p class="hint">密码至少 8 位，用户名不能包含空格。</p>
+    <button type="submit">创建</button>
+  </form>
+</section>
+
+{{range .Accounts}}
+<article class="card">
+  <div class="head">
+    <h2>{{.User.Username}}</h2>
+    <span class="pill">{{.RoleLabel}}</span>
+    <span class="status {{if .User.Enabled}}ok{{else}}bad{{end}}">{{if .User.Enabled}}已启用{{else}}已停用{{end}}</span>
+  </div>
+  <p class="hint">已启用 {{.Usage.Enabled}} / {{.User.MaxEnabled}} · 已保存 {{.Usage.Saved}} / {{.User.MaxSaved}}</p>
+  {{if .Granted}}<p class="hint">已授权目标（仅列出启用中的）：{{range $i, $name := .Granted}}{{if $i}}、{{end}}{{$name}}{{end}}</p>{{end}}
+  <form class="form inline" method="post" action="/admin/accounts/{{.User.ID}}/quotas">
+    <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+    <label>启用上限 <input type="number" name="max_enabled" min="0" value="{{.User.MaxEnabled}}" required></label>
+    <label>保存上限 <input type="number" name="max_saved" min="0" value="{{.User.MaxSaved}}" required></label>
+    <button type="submit">保存配额</button>
+  </form>
+  <form class="form inline" method="post" action="/admin/accounts/{{.User.ID}}/{{if .User.Enabled}}disable{{else}}enable{{end}}">
+    <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+    <button type="submit" {{if .User.Enabled}}class="danger"{{end}}>{{if .User.Enabled}}停用账号{{else}}启用账号{{end}}</button>
+  </form>
+</article>
+{{end}}
+{{end}}
