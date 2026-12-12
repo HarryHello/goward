@@ -983,6 +983,10 @@ func TestStaticAssets(t *testing.T) {
 	for _, tc := range []struct{ path, contentType, want string }{
 		{"/static/app.css", "text/css", "body"},
 		{"/static/app.js", "text/javascript", "data-copy"},
+		{"/static/plane.svg", "image/svg+xml", "<svg"},
+		{"/static/icons.svg", "image/svg+xml", "<symbol"},
+		{"/static/relay-day.webp", "image/webp", "WEBP"},
+		{"/static/relay-night.webp", "image/webp", "WEBP"},
 	} {
 		rec := e.get(tc.path, nil)
 		wantStatus(t, rec, http.StatusOK, "GET "+tc.path)
@@ -992,5 +996,12 @@ func TestStaticAssets(t *testing.T) {
 		if !strings.Contains(rec.Body.String(), tc.want) {
 			t.Errorf("%s does not look like the asset", tc.path)
 		}
+		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		req.Header.Set("If-None-Match", rec.Header().Get("ETag"))
+		wantStatus(t, e.do(req), http.StatusNotModified, "revalidate "+tc.path)
+	}
+	s := e.mustLogin("alice", alicePass)
+	if got := e.get("/rules", s).Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("session page cache policy = %q, want no-store", got)
 	}
 }

@@ -76,8 +76,8 @@ type requestRow struct {
 	Host        string
 	Port        int
 	Note        string
+	Status      store.RequestStatus
 	StatusLabel string
-	Pending     bool
 	CreatedAt   string
 }
 
@@ -254,8 +254,8 @@ func requestRows(requests []store.TargetRequest) []requestRow {
 			Host:        rq.Host,
 			Port:        rq.Port,
 			Note:        rq.Note,
+			Status:      rq.Status,
 			StatusLabel: requestStatusLabel(rq.Status),
-			Pending:     rq.Status == store.RequestPending,
 			CreatedAt:   formatTime(rq.CreatedAt),
 		})
 	}

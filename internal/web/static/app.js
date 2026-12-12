@@ -1,55 +1,150 @@
-// Copy buttons and delete confirmation. No inline script, so the page works
-// under a strict Content-Security-Policy; without JavaScript the forms still
-// submit normally.
-(function () {
+(() => {
   "use strict";
 
-  function fallbackCopy(text, done) {
-    var area = document.createElement("textarea");
-    area.value = text;
-    area.setAttribute("readonly", "");
-    area.style.position = "fixed";
-    area.style.opacity = "0";
-    document.body.appendChild(area);
-    area.select();
-    try {
-      document.execCommand("copy");
-      done();
-    } catch (err) {
-      // Nothing else to try; the address stays selectable by hand.
-    }
-    document.body.removeChild(area);
+  // Resolve the theme before the stylesheet requests the landscape.
+  const system = window.matchMedia("(prefers-color-scheme: dark)");
+  let preference;
+  try {
+    preference = localStorage.getItem("goward-theme");
+  } catch {
+    // Storage may be disabled. The switch still works on this page.
   }
 
-  document.addEventListener("click", function (ev) {
-    var button = ev.target.closest("[data-copy]");
-    if (!button) {
-      return;
+  function applyTheme() {
+    const theme = preference || (system.matches ? "dark" : "light");
+    document.documentElement.dataset.theme = theme;
+    const toggle = document.querySelector(".theme");
+    if (toggle) {
+      toggle.title = theme === "dark" ? "切换到浅色模式" : "切换到深色模式";
+      toggle.setAttribute("aria-label", toggle.title);
     }
-    var text = button.getAttribute("data-copy");
-    if (!text) {
-      return;
+  }
+  applyTheme();
+  system.addEventListener("change", applyTheme);
+
+  function toast(text) {
+    const box = document.querySelector(".toast");
+    box.textContent = text;
+    clearTimeout(toast.timer);
+    toast.timer = setTimeout(() => { box.textContent = ""; }, 1800);
+  }
+
+  async function copy(button) {
+    try {
+      await navigator.clipboard.writeText(button.dataset.copy);
+      toast("入口地址已复制");
+    } catch {
+      const range = document.createRange();
+      range.selectNodeContents(button.previousElementSibling);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      let copied = false;
+      try {
+        copied = document.execCommand("copy");
+      } catch {
+        // Leave the address selected for manual copying.
+      }
+      if (copied) {
+        selection.removeAllRanges();
+        toast("入口地址已复制");
+      } else {
+        toast("地址已选中，请手动复制");
+      }
     }
-    var label = button.textContent;
-    var done = function () {
-      button.textContent = "已复制";
-      window.setTimeout(function () {
-        button.textContent = label;
-      }, 1500);
-    };
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(done, function () {
-        fallbackCopy(text, done);
+  }
+
+  function enableSearch(input) {
+    const table = document.querySelector("table");
+    const rows = Array.from(table.tBodies[0].rows);
+    const empty = document.createElement("p");
+    empty.className = "empty";
+    empty.textContent = "没有匹配的记录，请尝试其他关键词。";
+    table.after(empty);
+    input.closest("label").hidden = false;
+
+    function filter() {
+      const query = input.value.trim().toLowerCase();
+      for (const row of rows) {
+        row.hidden = !row.textContent.toLowerCase().includes(query);
+      }
+      empty.hidden = rows.some(row => !row.hidden);
+    }
+    input.addEventListener("input", filter);
+    filter();
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    const toggle = document.querySelector(".theme");
+    applyTheme();
+    toggle.hidden = false;
+    toggle.addEventListener("click", () => {
+      preference = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+      applyTheme();
+      try {
+        localStorage.setItem("goward-theme", preference);
+      } catch {
+        // Keep the session usable even without persistent storage.
+      }
+    });
+
+    document.querySelectorAll(".reveal").forEach(button => {
+      button.hidden = false;
+      button.addEventListener("click", () => {
+        const input = button.previousElementSibling;
+        const reveal = input.type === "password";
+        input.type = reveal ? "text" : "password";
+        button.setAttribute("aria-label", reveal ? "隐藏密码" : "显示密码");
       });
-    } else {
-      fallbackCopy(text, done);
+    });
+
+    document.querySelectorAll("[data-copy]").forEach(button => {
+      button.hidden = false;
+      button.addEventListener("click", () => copy(button));
+    });
+
+    const search = document.querySelector('input[type="search"]');
+    if (search) enableSearch(search);
+
+    const profile = document.querySelector(".profile");
+    if (profile) {
+      document.addEventListener("click", event => {
+        if (!profile.contains(event.target)) profile.open = false;
+      });
+      document.addEventListener("keydown", event => {
+        if (event.key === "Escape" && profile.open) {
+          profile.open = false;
+          profile.querySelector("summary").focus();
+        }
+      });
     }
   });
 
-  document.addEventListener("submit", function (ev) {
-    var message = ev.target.getAttribute("data-confirm");
-    if (message && !window.confirm(message)) {
-      ev.preventDefault();
+  // Fragment links also open the forms via :target without scripting.
+  document.addEventListener("click", event => {
+    const trigger = event.target.closest('a[aria-haspopup="dialog"]');
+    if (trigger) {
+      const dialog = document.getElementById(trigger.hash.slice(1));
+      if (!dialog?.showModal) return;
+      event.preventDefault();
+      dialog.showModal();
+      dialog.querySelector("input:not([type=hidden]), select")?.focus();
     }
+
+    const dialog = event.target.closest("dialog[open]");
+    if (!dialog) return;
+    if (event.target.closest(".close")) {
+      event.preventDefault();
+      dialog.close();
+    } else if (dialog === event.target) {
+      const rect = dialog.getBoundingClientRect();
+      if (event.clientX < rect.left || event.clientX > rect.right ||
+          event.clientY < rect.top || event.clientY > rect.bottom) dialog.close();
+    }
+  });
+
+  document.addEventListener("submit", event => {
+    const message = event.submitter?.dataset.confirm || event.target.dataset.confirm;
+    if (message && !window.confirm(message)) event.preventDefault();
   });
 })();

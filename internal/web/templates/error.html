@@ -1,5 +1,12 @@
 {{define "content"}}
-<h1>出错了</h1>
-<p class="notice error">{{.Error}}</p>
-<p><a href="/rules">返回我的转发</a></p>
+<section class="error-page">
+  {{template "icon" "alert"}}
+  <h1>出错了</h1>
+  <p role="alert">{{.Error}}</p>
+  {{if .User.ID}}
+  <a class="button" href="/rules">{{template "icon" "back"}}返回我的转发</a>
+  {{else}}
+  <a class="button" href="/login">{{template "icon" "back"}}返回登录</a>
+  {{end}}
+</section>
 {{end}}

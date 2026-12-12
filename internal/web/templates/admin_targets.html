@@ -1,61 +1,72 @@
 {{define "content"}}
-<h1>可转发目标</h1>
-
-<section class="card">
-  <h2>新增目标</h2>
-  <form class="form grid" method="post" action="/admin/targets">
-    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-    <label>名称 <input type="text" name="name" maxlength="64" required placeholder="例如：生存服"></label>
-    <label>协议
-      <select name="protocol"><option value="tcp">TCP</option><option value="udp">UDP</option></select>
-    </label>
-    <label>固定 IP <input type="text" name="ip" required placeholder="203.0.113.10"></label>
-    <label>端口 <input type="number" name="port" min="1" max="65535" required></label>
-    <label>备注 <input type="text" name="note" maxlength="255"></label>
-    <p class="hint">只接受核定后的固定公网 IP，不接受域名；私网、回环、链路本地地址和本机地址会被拒绝。变更 IP 请新增目标再撤销旧的。</p>
-    <button type="submit">创建</button>
-  </form>
-</section>
-
+<div class="toolbar">
+  <h1>转发目标 <span class="count">{{len .Targets}}</span></h1>
+  {{if .Targets}}{{template "search" "搜索目标或地址"}}{{end}}
+  <a class="button primary" href="#new-target" aria-haspopup="dialog">{{template "icon" "plus"}}新增目标</a>
+</div>
 {{if .Targets}}
-{{range .Targets}}
-<article class="card">
-  <div class="head">
-    <h2>{{.Target.Name}}</h2>
-    <span class="status {{if .Target.Enabled}}ok{{else}}bad{{end}}">{{if .Target.Enabled}}已启用{{else}}已停用{{end}}</span>
-  </div>
-  <dl class="facts">
-    <div><dt>协议</dt><dd>{{.Protocol}}</dd></div>
-    <div><dt>地址</dt><dd><code>{{.Target.Addr}}</code></dd></div>
-    {{if .Target.Note}}<div><dt>备注</dt><dd>{{.Target.Note}}</dd></div>{{end}}
-  </dl>
-  <form class="form inline" method="post" action="/admin/targets/{{.Target.ID}}/{{if .Target.Enabled}}disable{{else}}enable{{end}}">
-    <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-    <button type="submit">{{if .Target.Enabled}}停用目标{{else}}启用目标{{end}}</button>
-  </form>
-  <h3>授权</h3>
-  <p class="hint">停用目标或撤销授权会立即把受影响的规则排队停用。</p>
-  <form class="form inline" method="post" action="/admin/targets/{{.Target.ID}}/grant">
-    <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-    <label>账号
-      <select name="user_id" required>
-        {{range $.Accounts}}<option value="{{.ID}}">{{.Username}}</option>{{end}}
-      </select>
-    </label>
-    <button type="submit">授权</button>
-  </form>
-  <form class="form inline" method="post" action="/admin/targets/{{.Target.ID}}/revoke">
-    <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-    <label>账号
-      <select name="user_id" required>
-        {{range $.Accounts}}<option value="{{.ID}}">{{.Username}}</option>{{end}}
-      </select>
-    </label>
-    <button type="submit" class="danger">撤销授权</button>
-  </form>
-</article>
-{{end}}
+<div class="panel">
+  <table>
+    <thead><tr><th>目标名称</th><th>协议</th><th>地址</th><th>备注</th><th>状态</th><th>操作</th></tr></thead>
+    <tbody>
+      {{range .Targets}}
+      <tr>
+        <td data-label="目标名称"><strong>{{.Target.Name}}</strong></td>
+        <td data-label="协议"><span class="protocol {{.Protocol}}">{{.Protocol}}</span></td>
+        <td data-label="地址"><code>{{.Target.Addr}}</code></td>
+        <td data-label="备注" class="secondary">{{or .Target.Note "—"}}</td>
+        <td data-label="状态">{{template "availability" .Target.Enabled}}</td>
+        <td data-label="操作">
+          <div class="actions">
+            <a href="#grant-{{.Target.ID}}" aria-haspopup="dialog" class="button small">管理授权</a>
+            <form method="post" action="/admin/targets/{{.Target.ID}}/{{if .Target.Enabled}}disable{{else}}enable{{end}}"
+              {{if .Target.Enabled}}data-confirm="确定停用「{{.Target.Name}}」吗？所有指向这个目标的规则都会暂停。"{{end}}>
+              <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+              <button type="submit" class="small {{if .Target.Enabled}}danger{{else}}start{{end}}">{{if .Target.Enabled}}停用{{else}}启用{{end}}</button>
+            </form>
+          </div>
+        </td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+</div>
 {{else}}
-<p class="card empty">还没有目标。</p>
+  {{template "empty" "请先新增目标，再授权给需要转发的账号。"}}
+{{end}}
+
+<dialog id="new-target" aria-labelledby="new-target-title">
+  {{template "close"}}
+  <h2 id="new-target-title">新增目标</h2>
+  <form class="form" method="post" action="/admin/targets">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <label>目标名称<input type="text" name="name" maxlength="64" required placeholder="例如，生存服"></label>
+    <label>固定 IP<input type="text" name="ip" required placeholder="203.0.113.10" spellcheck="false" autocapitalize="none"></label>
+    <div class="pair">{{template "protocol"}}{{template "port"}}</div>
+    {{template "note"}}
+    <p class="hint">请填写核定的固定公网 IP。更换 IP 时，先新增目标，再停用旧目标。</p>
+    <button type="submit" class="primary">创建目标</button>
+  </form>
+</dialog>
+{{range .Targets}}
+<dialog id="grant-{{.Target.ID}}" aria-labelledby="grant-title-{{.Target.ID}}">
+  {{template "close"}}
+  <h2 id="grant-title-{{.Target.ID}}">管理授权</h2>
+  <p class="dialog-caption">{{.Target.Name}}（{{.Protocol}}）</p>
+  <form class="form" method="post" action="/admin/targets/{{.Target.ID}}/grant">
+    <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+    <label>账号
+      <select name="user_id" required>
+        <option value="" selected disabled>选择账号</option>
+        {{range $.Accounts}}<option value="{{.ID}}">{{.Username}}</option>{{end}}
+      </select>
+    </label>
+    <p class="hint">撤销授权会暂停该账号指向此目标的转发规则。</p>
+    <div class="pair">
+      <button type="submit" class="primary">授权</button>
+      <button type="submit" class="danger" formaction="/admin/targets/{{.Target.ID}}/revoke" data-confirm="确定撤销所选账号的授权吗？相关转发会暂停。">撤销授权</button>
+    </div>
+  </form>
+</dialog>
 {{end}}
 {{end}}

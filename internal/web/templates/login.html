@@ -1,13 +1,11 @@
 {{define "content"}}
-<h1>登录</h1>
-<p class="hint">登录后可以管理自己的转发规则。</p>
-<form class="card form" method="post" action="/login">
-  <label>用户名
-    <input type="text" name="username" autocomplete="username" required autofocus>
-  </label>
-  <label>密码
-    <input type="password" name="password" autocomplete="current-password" required>
-  </label>
-  <button type="submit">登录</button>
-</form>
+<section class="login">
+  <h1 class="brand">{{template "logo"}}</h1>
+  <p class="tagline">端口转发控制台</p>
+  {{template "notice" .}}
+  <form class="form" method="post" action="/login">
+    {{template "credentials" "login"}}
+    <button type="submit" class="primary">登录</button>
+  </form>
+</section>
 {{end}}

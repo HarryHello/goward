@@ -1,0 +1,39 @@
+{{define "requests"}}
+{{$review := eq .Nav "requests"}}
+<div class="panel">
+  <table>
+    <thead>
+      <tr>
+        {{if $review}}<th>申请人</th>{{end}}
+        <th>目标名称</th><th>协议</th><th>主机</th><th>端口</th><th>备注</th><th>申请时间</th><th>状态</th>
+        {{if $review}}<th>操作</th>{{end}}
+      </tr>
+    </thead>
+    <tbody>
+      {{range .Requests}}
+      <tr>
+        {{if $review}}<td data-label="申请人">{{.Username}}</td>{{end}}
+        <td data-label="目标名称"><strong>{{.Name}}</strong></td>
+        <td data-label="协议"><span class="protocol {{.Protocol}}">{{.Protocol}}</span></td>
+        <td data-label="主机"><code>{{.Host}}</code></td>
+        <td data-label="端口">{{.Port}}</td>
+        <td data-label="备注" class="secondary">{{or .Note "—"}}</td>
+        <td data-label="申请时间" class="timestamp">{{.CreatedAt}}</td>
+        <td data-label="状态"><span class="status {{.Status}}">{{.StatusLabel}}</span></td>
+        {{if $review}}
+        <td data-label="操作">
+          {{if eq .Status "pending"}}
+          <form class="actions" method="post" action="/admin/requests/{{.ID}}/approve">
+            <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+            <button class="small start" type="submit">批准</button>
+            <button class="small danger" type="submit" formaction="/admin/requests/{{.ID}}/reject" data-confirm="确定拒绝「{{.Name}}」的申请吗？">拒绝</button>
+          </form>
+          {{else}}—{{end}}
+        </td>
+        {{end}}
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+</div>
+{{end}}

@@ -9,6 +9,7 @@ package web
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
 	"embed"
 	"errors"
@@ -149,6 +150,10 @@ func (s *Server) routes() *http.ServeMux {
 
 	mux.HandleFunc("GET /static/app.css", s.handleAsset("app.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /static/app.js", s.handleAsset("app.js", "text/javascript; charset=utf-8"))
+	mux.HandleFunc("GET /static/plane.svg", s.handleAsset("plane.svg", "image/svg+xml"))
+	mux.HandleFunc("GET /static/icons.svg", s.handleAsset("icons.svg", "image/svg+xml"))
+	mux.HandleFunc("GET /static/relay-day.webp", s.handleAsset("relay-day.webp", "image/webp"))
+	mux.HandleFunc("GET /static/relay-night.webp", s.handleAsset("relay-night.webp", "image/webp"))
 	return mux
 }
 
@@ -526,14 +531,18 @@ func (s *Server) internalError(w http.ResponseWriter, r *http.Request, err error
 }
 
 func (s *Server) handleAsset(name, contentType string) http.HandlerFunc {
+	body, err := assets.ReadFile("static/" + name)
+	if err != nil {
+		return http.NotFound
+	}
+	etag := fmt.Sprintf(`"%x"`, sha256.Sum256(body))
 	return func(w http.ResponseWriter, r *http.Request) {
-		body, err := assets.ReadFile("static/" + name)
-		if err != nil {
-			http.NotFound(w, r)
-			return
-		}
+		// Only embedded assets can be reused after revalidation. Pages
+		// containing session data keep the default no-store policy.
+		w.Header().Set("Cache-Control", "private, no-cache")
+		w.Header().Set("ETag", etag)
 		w.Header().Set("Content-Type", contentType)
-		_, _ = w.Write(body)
+		http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(body))
 	}
 }
 
@@ -553,7 +562,7 @@ func parseTemplates() (map[string]*template.Template, error) {
 		// ParseFS files its content under "layout.html" and leaves "layout"
 		// empty.
 		t, err := template.New("layout.html").Funcs(templateFuncs).ParseFS(assets,
-			"templates/layout.html", "templates/rulecard.html", "templates/"+page+".html")
+			"templates/layout.html", "templates/rulecard.html", "templates/requests.html", "templates/"+page+".html")
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", page, err)
 		}

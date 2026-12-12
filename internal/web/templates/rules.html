@@ -1,68 +1,90 @@
 {{define "content"}}
-<h1>我的转发</h1>
-
-<section class="usage">
-  <span class="pill">已启用 {{.Usage.Enabled}} / {{.User.MaxEnabled}}</span>
-  <span class="pill">已保存 {{.Usage.Saved}} / {{.User.MaxSaved}}</span>
+<section class="overview" aria-labelledby="overview-title">
+  <h1 id="overview-title">我的转发</h1>
+  <div class="quotas">
+    <div>
+      <span>{{template "icon" "signal"}}已启用 <b>{{.Usage.Enabled}} / {{.User.MaxEnabled}}</b></span>
+      <progress aria-label="已启用 {{.Usage.Enabled}} / {{.User.MaxEnabled}}" value="{{.Usage.Enabled}}" max="{{or .User.MaxEnabled 1}}"></progress>
+    </div>
+    <div>
+      <span>{{template "icon" "layers"}}已保存 <b>{{.Usage.Saved}} / {{.User.MaxSaved}}</b></span>
+      <progress aria-label="已保存 {{.Usage.Saved}} / {{.User.MaxSaved}}" value="{{.Usage.Saved}}" max="{{or .User.MaxSaved 1}}"></progress>
+    </div>
+  </div>
 </section>
 
-{{if .Rules}}
-{{range .Rules}}
-{{template "rulecard" (card . $.CSRF)}}
-{{end}}
-{{else}}
-<p class="card empty">还没有转发规则。</p>
+<section aria-labelledby="rules-title">
+  <div class="toolbar">
+    <h2 id="rules-title">转发规则 <span class="count">{{len .Rules}}</span></h2>
+    <a class="icon-button refresh" href="/rules" aria-label="刷新状态" title="刷新状态">{{template "icon" "refresh"}}</a>
+    <div class="actions">
+      <a class="button{{if not (or .Targets .IsAdmin)}} primary{{end}}" href="#request" aria-haspopup="dialog">{{template "icon" "target"}}申请新目标</a>
+      {{if .Targets}}
+      <a class="button primary" href="#create" aria-haspopup="dialog">{{template "icon" "plus"}}新建转发</a>
+      {{else if .IsAdmin}}
+      <a class="button primary" href="/admin/targets">{{template "icon" "plus"}}管理目标</a>
+      {{end}}
+    </div>
+  </div>
+  <div class="panel">
+    {{if .Rules}}
+      {{template "rule-head"}}
+      {{range .Rules}}{{template "rulecard" (card . $.CSRF)}}{{end}}
+    {{else}}
+    <div class="empty">
+      {{template "icon" "signal"}}
+      <h3>还没有转发规则</h3>
+      {{if .Targets}}
+      <p>点击「新建转发」，选择目标后即可获得入口地址。</p>
+      {{else if .IsAdmin}}
+      <p>请先在「转发目标」中添加目标，并授权给自己的账号。</p>
+      {{else}}
+      <p>请先申请新目标。管理员授权后，你就可以新建转发。</p>
+      {{end}}
+    </div>
+    {{end}}
+  </div>
+  {{if and .Rules (not .Targets)}}<p class="hint">目前没有已授权的目标。获得授权后即可新建转发。</p>{{end}}
+</section>
+
+{{if .Requests}}
+<section aria-labelledby="history-title">
+  <div class="toolbar">
+    <h2 id="history-title">申请记录 <span class="count">{{len .Requests}}</span></h2>
+  </div>
+  {{template "requests" .}}
+</section>
 {{end}}
 
-<section class="card">
-  <h2>新建转发</h2>
-  {{if .Targets}}
-  <form class="form grid" method="post" action="/rules">
+{{if .Targets}}
+<dialog id="create" aria-labelledby="create-title">
+  {{template "close"}}
+  <h2 id="create-title">新建转发</h2>
+  <form class="form" method="post" action="/rules">
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-    <label>名称
-      <input type="text" name="name" maxlength="64" required placeholder="例如：生存服">
-    </label>
-    <label>目标
+    <label>转发名称<input type="text" name="name" maxlength="64" required placeholder="例如，周末生存服"></label>
+    <label>转发目标
       <select name="target_id" required>
         {{range .Targets}}<option value="{{.ID}}">{{.Label}}</option>{{end}}
       </select>
     </label>
-    <p class="hint">协议由所选目标决定。新建的转发默认暂停，启用后才会开始监听。</p>
-    <button type="submit">创建</button>
+    <p class="hint">协议由目标决定。新建的规则默认暂停，启用后才会开始监听。</p>
+    <button type="submit" class="primary">创建转发</button>
   </form>
-  {{else}}
-  <p class="hint">还没有被授权的目标。可以在下方申请，管理员批准并授权后即可选择。</p>
-  {{end}}
-</section>
+</dialog>
+{{end}}
 
-<section class="card">
-  <h2>申请新目标</h2>
-  <form class="form grid" method="post" action="/requests">
+<dialog id="request" aria-labelledby="request-title">
+  {{template "close"}}
+  <h2 id="request-title">申请新目标</h2>
+  <form class="form" method="post" action="/requests">
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-    <label>名称 <input type="text" name="name" maxlength="64" required placeholder="例如：朋友的生存服"></label>
-    <label>协议
-      <select name="protocol"><option value="tcp">TCP</option><option value="udp">UDP</option></select>
-    </label>
-    <label>主机或 IP <input type="text" name="host" maxlength="255" required placeholder="域名或 IP 都可以"></label>
-    <label>端口 <input type="number" name="port" min="1" max="65535" required></label>
-    <label>备注 <input type="text" name="note" maxlength="255"></label>
-    <p class="hint">申请只保存待审信息，不会连接或探测这个地址。批准后由管理员核定固定 IP 并授权。</p>
-    <button type="submit">提交申请</button>
+    <label>目标名称<input type="text" name="name" maxlength="64" required placeholder="例如，朋友的生存服"></label>
+    <label>主机或 IP<input type="text" name="host" maxlength="255" required placeholder="输入域名或 IP 地址" spellcheck="false" autocapitalize="none"></label>
+    <div class="pair">{{template "protocol"}}{{template "port"}}</div>
+    {{template "note"}}
+    <p class="hint">提交申请不会连接该地址。管理员核定固定 IP 并授权后，你就可以选择这个目标。</p>
+    <button type="submit" class="primary">提交申请</button>
   </form>
-  {{if .Requests}}
-  <div class="tablewrap">
-    <table class="table">
-      <thead><tr><th>名称</th><th>协议</th><th>主机</th><th>端口</th><th>备注</th><th>状态</th><th>时间</th></tr></thead>
-      <tbody>
-      {{range .Requests}}
-      <tr>
-        <td>{{.Name}}</td><td>{{.Protocol}}</td><td>{{.Host}}</td><td>{{.Port}}</td>
-        <td>{{.Note}}</td><td>{{.StatusLabel}}</td><td>{{.CreatedAt}}</td>
-      </tr>
-      {{end}}
-      </tbody>
-    </table>
-  </div>
-  {{end}}
-</section>
+</dialog>
 {{end}}

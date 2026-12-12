@@ -1,38 +1,131 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{.Title}} · 转发管理</title>
-<link rel="stylesheet" href="/static/app.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.Title}} · Goward 端口转发</title>
+  <link rel="icon" href="/static/plane.svg" type="image/svg+xml">
+  <script src="/static/app.js"></script>
+  <link rel="stylesheet" href="/static/app.css">
 </head>
-<body>
+<body{{if not .User.ID}} class="guest"{{end}}>
+{{if .User.ID}}
 <header class="top">
-  <div class="wrap">
-    <a class="brand" href="/rules">转发管理</a>
-    {{if .User.ID}}
-    <nav class="nav">
-      <a href="/rules"{{if eq .Nav "rules"}} class="on"{{end}}>我的转发</a>
+  <div class="wrap bar">
+    <a class="brand" href="/rules">{{template "logo"}}</a>
+    <nav aria-label="主导航">
+      <a href="/rules"{{if eq .Nav "rules"}} aria-current="page"{{end}}>我的转发</a>
       {{if .IsAdmin}}
-      <a href="/admin/accounts"{{if eq .Nav "accounts"}} class="on"{{end}}>账号</a>
-      <a href="/admin/targets"{{if eq .Nav "targets"}} class="on"{{end}}>目标</a>
-      <a href="/admin/rules"{{if eq .Nav "allrules"}} class="on"{{end}}>全部规则</a>
-      <a href="/admin/requests"{{if eq .Nav "requests"}} class="on"{{end}}>申请</a>
-      <a href="/admin/audit"{{if eq .Nav "audit"}} class="on"{{end}}>审计</a>
+      <a href="/admin/accounts"{{if eq .Nav "accounts"}} aria-current="page"{{end}}>账号<span>管理</span></a>
+      <a href="/admin/targets"{{if eq .Nav "targets"}} aria-current="page"{{end}}><span>转发</span>目标</a>
+      <a href="/admin/rules"{{if eq .Nav "allrules"}} aria-current="page"{{end}}>全部规则</a>
+      <a href="/admin/requests"{{if eq .Nav "requests"}} aria-current="page"{{end}}><span>申请</span>审核</a>
+      <a href="/admin/audit"{{if eq .Nav "audit"}} aria-current="page"{{end}}>审计<span>日志</span></a>
       {{end}}
     </nav>
-    <form class="logout" method="post" action="/logout">
-      <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-      <span class="who">{{.User.Username}}</span>
-      <button type="submit">退出</button>
-    </form>
-    {{end}}
+    {{template "theme"}}
+    <details class="profile">
+      <summary aria-label="账号菜单 {{.User.Username}}">
+        <span class="avatar" aria-hidden="true">{{printf "%.1s" .User.Username}}</span>
+        <span class="username">{{.User.Username}}</span>{{template "icon" "down"}}
+      </summary>
+      <div class="account-menu">
+        <strong>{{.User.Username}}</strong>
+        <p class="hint">{{if .IsAdmin}}管理员{{else}}好友{{end}}</p>
+        <form method="post" action="/logout">
+          <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+          <button class="quiet" type="submit">{{template "icon" "logout"}}退出登录</button>
+        </form>
+      </div>
+    </details>
   </div>
 </header>
-<main class="wrap">
-  {{if .Notice}}<p class="notice {{.NoticeKind}}">{{.Notice}}</p>{{end}}
+{{else}}
+  {{template "theme"}}
+{{end}}
+<main class="{{if .User.ID}}wrap workspace{{else}}welcome{{end}}">
+  {{if .User.ID}}{{template "notice" .}}{{end}}
   {{template "content" .}}
 </main>
-<script src="/static/app.js"></script>
+<div class="toast" role="status"></div>
 </body>
 </html>
+
+{{define "icon"}}<svg class="icon" aria-hidden="true"><use href="/static/icons.svg#{{.}}"/></svg>{{end}}
+
+{{define "logo"}}<img width="36" height="36" src="/static/plane.svg" alt="">Goward{{end}}
+
+{{define "theme"}}
+<button type="button" class="icon-button theme" aria-label="切换深浅色" hidden>
+  {{template "icon" "moon"}}{{template "icon" "sun"}}
+</button>
+{{end}}
+
+{{define "notice"}}
+{{if .Notice}}<p class="notice {{.NoticeKind}}" role="alert">{{template "icon" "alert"}}{{.Notice}}</p>{{end}}
+{{end}}
+
+{{define "close"}}
+<a class="icon-button close" href="#" aria-label="关闭">{{template "icon" "close"}}</a>
+{{end}}
+
+{{define "search"}}
+<label class="search field" hidden>
+  {{template "icon" "search"}}<input type="search" placeholder="{{.}}" aria-label="{{.}}">
+</label>
+{{end}}
+
+{{define "empty"}}
+<div class="empty">
+  {{template "icon" "inbox"}}
+  <p>{{.}}</p>
+</div>
+{{end}}
+
+{{define "credentials"}}
+<label>用户名
+  <span class="field">
+    {{template "icon" "user"}}
+    <input type="text" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required
+      {{if eq . "new"}}maxlength="64" placeholder="用户名不能包含空格"{{else}}placeholder="请输入用户名" autofocus{{end}}>
+  </span>
+</label>
+<div class="password">
+  <label for="password">密码</label>
+  <span class="field">
+    {{template "icon" "lock"}}
+    <input type="password" id="password" name="password" required
+      {{if eq . "new"}}autocomplete="new-password" minlength="8" placeholder="至少 8 位密码"{{else}}autocomplete="current-password" placeholder="请输入密码"{{end}}>
+    <button type="button" class="icon-button reveal" aria-label="显示密码" hidden>
+      {{template "icon" "eye"}}{{template "icon" "eye-off"}}
+    </button>
+  </span>
+</div>
+{{end}}
+
+{{define "endpoint"}}
+<div class="endpoint">
+  <code class="entry">{{.}}</code>
+  <button class="icon-button copy" type="button" data-copy="{{.}}" title="复制入口地址" aria-label="复制入口地址 {{.}}" hidden>
+    {{template "icon" "copy"}}
+  </button>
+</div>
+{{end}}
+
+{{define "availability"}}
+<span class="status {{if .}}ok{{else}}muted{{end}}">{{if .}}已启用{{else}}已停用{{end}}</span>
+{{end}}
+
+{{define "protocol"}}
+<label>协议
+  <select name="protocol"><option value="tcp">TCP</option><option value="udp">UDP</option></select>
+</label>
+{{end}}
+
+{{define "port"}}
+<label>端口<input type="number" name="port" min="1" max="65535" inputmode="numeric" placeholder="1 – 65535" required></label>
+{{end}}
+
+{{define "note"}}
+<label>备注<input type="text" name="note" maxlength="255" placeholder="选填"></label>
+{{end}}

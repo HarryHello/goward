@@ -1,29 +1,31 @@
 {{define "content"}}
-<h1>审计</h1>
-<p class="hint">只记录操作者、动作和结果，不记录密码、令牌或转发内容。规则与目标编号仅作历史引用，记录不依赖它们仍然存在。</p>
+<div class="toolbar">
+  <h1>审计日志</h1>
+  {{if .Events}}{{template "search" "搜索操作、账号或详情"}}{{end}}
+</div>
+<p class="intro">显示最近 200 条操作。规则和目标删除后，日志仍会保留原编号。</p>
 {{if .Events}}
-<div class="tablewrap">
-  <table class="table">
-    <thead><tr><th>时间</th><th>操作者</th><th>动作</th><th>结果</th><th>规则</th><th>目标</th><th>名称</th><th>协议</th><th>端口</th><th>详情</th></tr></thead>
+<div class="panel">
+  <table class="audit">
+    <thead><tr><th>时间</th><th>操作者</th><th>动作</th><th>名称</th><th>规则编号</th><th>目标编号</th><th>协议 / 端口</th><th>详情</th><th>结果</th></tr></thead>
     <tbody>
-    {{range .Events}}
-    <tr>
-      <td>{{.At}}</td>
-      <td>{{.Actor}}</td>
-      <td>{{.Action}}</td>
-      <td>{{.Result}}</td>
-      <td>{{if .RuleID}}{{.RuleID}}{{else}}—{{end}}</td>
-      <td>{{if .TargetID}}{{.TargetID}}{{else}}—{{end}}</td>
-      <td>{{.Name}}</td>
-      <td>{{.Protocol}}</td>
-      <td>{{if .Port}}{{.Port}}{{else}}—{{end}}</td>
-      <td>{{.Detail}}</td>
-    </tr>
-    {{end}}
+      {{range .Events}}
+      <tr>
+        <td data-label="时间" class="timestamp">{{.At}}</td>
+        <td data-label="操作者">{{.Actor}}</td>
+        <td data-label="动作"><code>{{.Action}}</code></td>
+        <td data-label="名称">{{or .Name "—"}}</td>
+        <td data-label="规则编号">{{if .RuleID}}#{{.RuleID}}{{else}}—{{end}}</td>
+        <td data-label="目标编号">{{if .TargetID}}#{{.TargetID}}{{else}}—{{end}}</td>
+        <td data-label="协议 / 端口">{{.Protocol}} {{if .Port}}{{.Port}}{{else}}—{{end}}</td>
+        <td data-label="详情" class="secondary">{{or .Detail "—"}}</td>
+        <td data-label="结果"><span class="status {{.Result}}">{{.Result}}</span></td>
+      </tr>
+      {{end}}
     </tbody>
   </table>
 </div>
 {{else}}
-<p class="card empty">还没有审计记录。</p>
+  {{template "empty" "还没有审计记录"}}
 {{end}}
 {{end}}

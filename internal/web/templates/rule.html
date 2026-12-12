@@ -1,5 +1,11 @@
 {{define "content"}}
-<h1>{{.Rule.Name}}</h1>
-{{template "rulecard" (card .Rule .CSRF)}}
-<p><a href="/rules">返回我的转发</a></p>
+<a href="/rules" class="back">{{template "icon" "back"}}返回我的转发</a>
+<div class="toolbar">
+  <h1>转发详情</h1>
+  <a class="icon-button refresh" href="/rules/{{.Rule.ID}}" aria-label="刷新状态" title="刷新状态">{{template "icon" "refresh"}}</a>
+</div>
+<div class="panel">
+  {{template "rule-head"}}
+  {{template "rulecard" (card .Rule .CSRF)}}
+</div>
 {{end}}

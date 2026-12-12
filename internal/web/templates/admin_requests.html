@@ -1,39 +1,12 @@
 {{define "content"}}
-<h1>目标申请</h1>
-<p class="hint">批准只记录决定，不会自动创建目标或授权。批准后请在「目标」页新增目标并授权给该账号。</p>
-{{if .Requests}}
-<div class="tablewrap">
-  <table class="table">
-    <thead><tr><th>账号</th><th>名称</th><th>协议</th><th>主机</th><th>端口</th><th>备注</th><th>状态</th><th>时间</th><th>操作</th></tr></thead>
-    <tbody>
-    {{range .Requests}}
-    <tr>
-      <td>{{.Username}}</td>
-      <td>{{.Name}}</td>
-      <td>{{.Protocol}}</td>
-      <td>{{.Host}}</td>
-      <td>{{.Port}}</td>
-      <td>{{.Note}}</td>
-      <td>{{.StatusLabel}}</td>
-      <td>{{.CreatedAt}}</td>
-      <td>
-        {{if .Pending}}
-        <form class="inline" method="post" action="/admin/requests/{{.ID}}/approve">
-          <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-          <button type="submit">批准</button>
-        </form>
-        <form class="inline" method="post" action="/admin/requests/{{.ID}}/reject">
-          <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-          <button type="submit" class="danger">拒绝</button>
-        </form>
-        {{else}}—{{end}}
-      </td>
-    </tr>
-    {{end}}
-    </tbody>
-  </table>
+<div class="toolbar">
+  <h1>申请审核 <span class="count">{{len .Requests}}</span></h1>
+  {{if .Requests}}{{template "search" "搜索申请人、目标或主机"}}{{end}}
 </div>
+<p class="intro">批准申请后，请前往<a href="/admin/targets">转发目标</a>添加目标并授权给申请人。</p>
+{{if .Requests}}
+  {{template "requests" .}}
 {{else}}
-<p class="card empty">还没有申请。</p>
+  {{template "empty" "还没有目标申请"}}
 {{end}}
 {{end}}
