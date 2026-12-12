@@ -76,6 +76,138 @@
     return filter;
   }
 
+  function enhanceSelect(select) {
+    const control = select.parentElement;
+    const label = select.labels[0];
+    const trigger = document.createElement("button");
+    const value = document.createElement("span");
+    const list = document.createElement("div");
+    const options = Array.from(select.options).filter(option => !option.disabled && (!select.required || option.value !== ""));
+    if (!label || options.length === 0) return;
+
+    trigger.type = "button";
+    trigger.className = "select-trigger";
+    trigger.id = `${select.id}-trigger`;
+    trigger.setAttribute("role", "combobox");
+    trigger.setAttribute("aria-labelledby", label.id);
+    trigger.setAttribute("aria-expanded", "false");
+    if (select.required) trigger.setAttribute("aria-required", "true");
+    if (select.hasAttribute("aria-describedby")) {
+      trigger.setAttribute("aria-describedby", select.getAttribute("aria-describedby"));
+    }
+    trigger.append(value);
+
+    list.id = `${select.id}-options`;
+    list.className = "select-options";
+    list.setAttribute("role", "listbox");
+    list.setAttribute("aria-labelledby", label.id);
+    list.hidden = true;
+    trigger.setAttribute("aria-controls", list.id);
+
+    const items = options.map((option, index) => {
+      const item = document.createElement("div");
+      item.id = `${list.id}-${index}`;
+      item.className = "select-option";
+      item.setAttribute("role", "option");
+      item.textContent = option.label;
+      item.addEventListener("click", () => choose(index));
+      list.append(item);
+      return item;
+    });
+    label.htmlFor = trigger.id;
+    select.before(trigger);
+    select.after(list);
+    select.hidden = true;
+
+    let active = -1;
+    let search = "";
+    let lastKeyTime = 0;
+    function sync() {
+      value.textContent = select.selectedOptions[0]?.label ?? "";
+      trigger.toggleAttribute("data-placeholder", select.value === "");
+      if (select.validity.valid) trigger.removeAttribute("aria-invalid");
+      items.forEach((item, index) => item.setAttribute("aria-selected", String(options[index].selected)));
+    }
+
+    function highlight(index) {
+      items[active]?.classList.remove("active");
+      active = Math.max(0, Math.min(index, items.length - 1));
+      const item = items[active];
+      item.classList.add("active");
+      trigger.setAttribute("aria-activedescendant", item.id);
+      item.scrollIntoView({ block: "nearest" });
+    }
+
+    function open(fallback = 0) {
+      list.hidden = false;
+      trigger.setAttribute("aria-expanded", "true");
+      const selected = options.findIndex(option => option.selected);
+      highlight(selected < 0 ? fallback : selected);
+    }
+
+    function close() {
+      list.hidden = true;
+      trigger.setAttribute("aria-expanded", "false");
+      trigger.removeAttribute("aria-activedescendant");
+      search = "";
+    }
+
+    function choose(index) {
+      select.selectedIndex = options[index].index;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+      close();
+    }
+
+    select.addEventListener("change", sync);
+    select.addEventListener("invalid", event => {
+      event.preventDefault();
+      trigger.setAttribute("aria-invalid", "true");
+      trigger.focus();
+      open();
+    });
+    trigger.addEventListener("click", () => {
+      trigger.focus({ preventScroll: true });
+      if (list.hidden) open();
+      else close();
+    });
+    trigger.addEventListener("blur", close);
+    list.addEventListener("mousedown", event => {
+      if (event.target.closest('[role="option"]')) event.preventDefault();
+    });
+    trigger.addEventListener("keydown", event => {
+      const key = event.key;
+      if (key === "Escape" && !list.hidden) {
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+      } else if (key === "Enter" || key === " ") {
+        event.preventDefault();
+        if (list.hidden) open();
+        else choose(active);
+      } else if (key === "Tab" && !list.hidden) {
+        choose(active);
+      } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(key)) {
+        event.preventDefault();
+        const wasClosed = list.hidden;
+        if (wasClosed) open(key === "ArrowUp" ? items.length - 1 : 0);
+        if (key === "Home") highlight(0);
+        else if (key === "End") highlight(items.length - 1);
+        else if (!wasClosed) highlight(active + (key === "ArrowDown" ? 1 : -1));
+      } else if (key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        event.preventDefault();
+        if (list.hidden) open();
+        search = (event.timeStamp - lastKeyTime < 650 ? search : "") + key.toLocaleLowerCase();
+        lastKeyTime = event.timeStamp;
+        const match = options.findIndex(option => option.label.toLocaleLowerCase().startsWith(search));
+        if (match >= 0) highlight(match);
+      }
+    });
+    document.addEventListener("pointerdown", event => {
+      if (!list.hidden && !control.contains(event.target)) close();
+    });
+    sync();
+  }
+
   function watchRules(main, afterUpdate) {
     const fragments = Array.from(main.querySelectorAll("[data-rule-fragment]"), node => ({
       node, html: node.innerHTML,
@@ -162,6 +294,7 @@
         button.setAttribute("aria-label", reveal ? "隐藏密码" : "显示密码");
       });
     });
+    document.querySelectorAll(".select-control > select").forEach(enhanceSelect);
 
     const search = document.querySelector('input[type="search"]');
     const filter = search ? enableSearch(search) : undefined;

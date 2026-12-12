@@ -11,24 +11,32 @@
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
     {{$assignOwner := and (eq .Nav "allrules") (not .RuleID)}}
     {{if $assignOwner}}
-    <label>所属账号
-      <select name="user_id" required>
-        <option value="">选择已启用的账号</option>
-        {{range .Accounts}}{{if .Enabled}}<option value="{{.ID}}"{{if eq .ID $.SelectedOwner}} selected{{end}}>{{.Username}}</option>{{end}}{{end}}
-      </select>
-      <span class="hint">通道数和带宽按所选账号的额度计算。</span>
-    </label>
+    <div class="select-field">
+      <label id="owner-label" for="owner">所属账号</label>
+      <div class="select-control">
+        <select id="owner" name="user_id" aria-describedby="owner-hint" required>
+          <option value="">选择已启用的账号</option>
+          {{range .Accounts}}{{if .Enabled}}<option value="{{.ID}}"{{if eq .ID $.SelectedOwner}} selected{{end}}>{{.Username}}</option>{{end}}{{end}}
+        </select>
+        {{template "icon" "down"}}
+      </div>
+      <span class="hint" id="owner-hint">通道数和带宽按所选账号的额度计算。</span>
+    </div>
     {{end}}
     <label>目标地址
       <input type="text" name="destination" required maxlength="261" placeholder="target.com:25565" value="{{.Input.Destination}}" autocapitalize="none" spellcheck="false" aria-describedby="destination-hint">
       <span class="hint" id="destination-hint">填写域名或 IP 和端口。IPv6 请写成 [地址]:端口。</span>
     </label>
-    <label>协议
-      <select name="protocol">
-        <option value="tcp">TCP</option>
-        <option value="udp"{{if eq .Input.Protocol "udp"}} selected{{end}}>UDP</option>
-      </select>
-    </label>
+    <div class="select-field">
+      <label id="protocol-label" for="protocol">协议</label>
+      <div class="select-control">
+        <select id="protocol" name="protocol">
+          <option value="tcp">TCP</option>
+          <option value="udp"{{if eq .Input.Protocol "udp"}} selected{{end}}>UDP</option>
+        </select>
+        {{template "icon" "down"}}
+      </div>
+    </div>
     {{if .RuleID}}
     <div class="actions"><button type="submit" class="primary">保存目标</button></div>
     {{else}}

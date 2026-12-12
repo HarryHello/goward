@@ -40,7 +40,7 @@
   --warn: #ffc867;
   --bad: #ff8b96;
   --udp: #63d9de;
-  --scene: none;
+  --scene: url("/static/relay-night.webp");
   --scrim: rgb(0 0 0 / 60%);
   --shadow: 0 6px 18px rgb(0 0 0 / 8%);
   --floating: 0 18px 60px rgb(0 0 0 / 30%);
@@ -156,6 +156,68 @@ input:focus, select:focus {
   box-shadow: 0 0 0 3px rgb(56 138 255 / 14%);
 }
 
+.select-field { display: grid; min-width: 0; gap: 8px; }
+.select-control { position: relative; min-width: 0; }
+.select-control > select { appearance: none; padding-inline-end: 42px; }
+.select-control > .icon {
+  position: absolute;
+  inset-inline-end: 14px;
+  top: 14px;
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+  pointer-events: none;
+}
+.select-trigger {
+  width: 100%;
+  min-height: 44px;
+  justify-content: flex-start;
+  padding-inline: 13px 42px;
+  color: var(--text);
+  text-align: start;
+  font-weight: 400;
+  box-shadow: none;
+}
+.select-trigger > span { overflow: hidden; text-overflow: ellipsis; }
+.select-trigger[data-placeholder] { color: var(--placeholder); }
+.select-trigger:hover { background: var(--surface); color: var(--text); }
+.select-trigger[aria-invalid="true"] { border-color: var(--bad); }
+.select-trigger[aria-expanded="true"] { border-color: var(--accent); }
+.select-trigger[aria-expanded="true"] ~ .icon { transform: rotate(180deg); }
+.select-options {
+  position: absolute;
+  inset: calc(100% + 6px) 0 auto;
+  z-index: 2;
+  max-height: 208px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--floating);
+}
+.select-option {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 14px;
+  align-items: center;
+  gap: 12px;
+  min-height: 38px;
+  padding: 7px 9px;
+  border-radius: 6px;
+  color: var(--text);
+  cursor: pointer;
+}
+.select-option:hover, .select-option.active { background: var(--wash); }
+.select-option[aria-selected="true"] { color: var(--accent); font-weight: 550; }
+.select-option[aria-selected="true"]::after {
+  content: "";
+  width: 9px;
+  height: 5px;
+  border: solid currentColor;
+  border-width: 0 0 2px 2px;
+  transform: translateY(-1px) rotate(-45deg);
+}
 .field { display: flex; position: relative; align-items: center; width: 100%; }
 .field input { padding-left: 42px; }
 .field > .icon { position: absolute; left: 14px; color: var(--muted); pointer-events: none; }
@@ -214,7 +276,7 @@ input[type="text"] + .reveal .icon:first-child,
   background: var(--scene) center / cover no-repeat;
 }
 [data-theme="dark"] .guest { background: var(--canvas); }
-[data-theme="dark"] :is(.guest, .overview)::before { display: none; }
+[data-theme="dark"] .guest::before { filter: saturate(.78); }
 .guest .theme {
   position: absolute;
   top: 28px;
@@ -354,6 +416,7 @@ nav a[aria-current]::after {
   mask-image: linear-gradient(to right, transparent 8%, black 45%);
 }
 [data-theme="dark"] .overview { background: var(--surface); color: var(--text); border: 1px solid var(--line); }
+[data-theme="dark"] .overview::before { filter: saturate(.78); }
 .overview h1 { color: inherit; font-size: 28px; }
 .quotas { display: flex; gap: 36px; margin-top: 30px; }
 .quotas > div { width: 172px; }
@@ -655,7 +718,7 @@ dialog > form > button { width: 100%; min-height: 44px; }
   .toolbar .button { padding-inline: 12px; font-size: 13px; }
   .intro { font-size: 13px; margin: 0 0 14px; }
   tbody { grid-template-columns: minmax(0, 1fr); }
-  input, select, .login input { font-size: 16px; }
+  input, select, .select-trigger, .login input { font-size: 16px; }
   .empty { padding: 42px 20px; }
   dialog { padding: 24px 22px; border-radius: 17px; }
   dialog .close { top: 18px; right: 14px; }
@@ -684,7 +747,7 @@ dialog > form > button { width: 100%; min-height: 44px; }
     background-size: auto 56%;
     mask-image: linear-gradient(black 42%, transparent 56%);
   }
-  :root:not([data-theme="dark"]) .welcome {
+  .welcome {
     align-items: start;
     padding-top: clamp(200px, 40svh, 100svh - 470px);
     padding-bottom: 24px;
@@ -706,6 +769,7 @@ dialog > form > button { width: 100%; min-height: 44px; }
 .channel-form {
   max-width: 530px;
   padding: clamp(20px, 4vw, 36px);
+  overflow: visible;
 }
 
 .channel-form > .hint {
